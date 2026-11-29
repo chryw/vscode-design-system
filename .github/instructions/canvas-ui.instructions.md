@@ -37,7 +37,7 @@ Native `details` owns the expanded state and Enter/Space behavior; do not add re
 
 ## Preserve the reader hierarchy
 
-Reuse the compact global bar, leading topic-menu trigger/left drawer, wide left sidebar, and separate local article title/section links. Do not duplicate the active topic label, add a checkout-status row, or reserve a guessed sticky-toolbar height. Keep optional contributor data after the article in normal flow.
+Reuse the compact global bar, leading topic-menu trigger/left drawer, wide left sidebar, and separate local article title/section links. When the single-article area is at least 1000px wide, show section links as a vertical sticky right rail with its own scrolling; retain the compact horizontal row for narrower areas and comparison panes. Mark the current section with the global navigation's accent bar, aligned with the divider in the rail. Keep the active section visible without scrolling the article or interrupting interaction with the rail. Do not duplicate the active topic label, add a checkout-status row, or reserve a guessed sticky-toolbar height. Keep optional contributor data after the article in normal flow.
 
 ## Verify the relationship, not just one control
 

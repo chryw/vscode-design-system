@@ -126,20 +126,21 @@ test('compact reading headers exclude overview and repository controls while ret
 				assert.deepEqual(await article.evaluate(article => {
 					const bounds = selector => article.querySelector(selector).getBoundingClientRect();
 					const header = document.querySelector('.explorer-heading').getBoundingClientRect();
-					const context = bounds('.topic-context');
+					const rail = article.closest('.explorer-article').clientWidth >= 1000;
+					const context = bounds(rail ? '.topic-heading' : '.topic-context');
 					const search = document.querySelector('.book-search input');
 					const searchIcon = document.querySelector('.book-search .chrome-icon');
 					return {
 						siteStuck: Math.abs(header.top) < 1,
 						pageStuck: Math.abs(context.top - header.bottom) < 1,
 						introGone: bounds('.topic-intro').bottom < context.bottom,
-						oneRow: bounds('.article-outline').height < 48,
+						sectionNavigationClear: rail ? bounds('.article-outline').left > bounds('.topic-content').right : bounds('.article-outline').height < 48,
 						sectionClear: bounds('#first-continue').top >= context.bottom,
 						noOverflow: document.documentElement.scrollWidth <= innerWidth,
 						compactToolbar: innerWidth !== 390 || document.querySelector('.checkout-details').getBoundingClientRect().height < 36,
 						searchClear: innerWidth < 960 || search.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(search).paddingLeft) >= searchIcon.getBoundingClientRect().right + 4,
 					};
-				}), { siteStuck: true, pageStuck: true, introGone: true, oneRow: true, sectionClear: true, noOverflow: true, compactToolbar: true, searchClear: true }, `${colorScheme} ${width}px`);
+				}), { siteStuck: true, pageStuck: true, introGone: true, sectionNavigationClear: true, sectionClear: true, noOverflow: true, compactToolbar: true, searchClear: true }, `${colorScheme} ${width}px`);
 				const files = article.locator('.contributor-resources > summary');
 				await files.focus();
 				await page.keyboard.press('Enter');
@@ -267,9 +268,9 @@ test('compact global navigation and a single local heading remain distinct and g
 						await expect.poll(() => article.evaluate(article => {
 							const siteHeader = document.querySelector('.explorer-heading');
 							const site = siteHeader.getBoundingClientRect();
-							const context = article.querySelector('.topic-context');
-							const bounds = context.getBoundingClientRect();
 							const heading = article.querySelector('.topic-heading');
+							const context = article.closest('.explorer-article').clientWidth >= 1000 ? heading : article.querySelector('.topic-context');
+							const bounds = context.getBoundingClientRect();
 							const button = document.querySelector('.site-navigation button').getBoundingClientRect();
 							const brand = document.querySelector('.book-title').getBoundingClientRect();
 							const controls = document.querySelector('.checkout-details').getBoundingClientRect();

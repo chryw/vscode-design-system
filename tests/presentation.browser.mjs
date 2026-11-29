@@ -364,7 +364,90 @@ test('Illustration uses the shared book frame, source sections, and keyboard out
 	}
 });
 
-test('section navigation stays compact beneath the sticky page title at every width', { timeout: 30000 }, async () => {
+test('current section uses the selected topic indicator in both navigation layouts', { timeout: 30000 }, async () => {
+	const panel = await createExplorer(root, { scope: { operation: 'all', active: 'typography' } });
+	let browser;
+	try {
+		browser = await chromium.launch({ headless: true });
+		const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+		await page.goto(panel.url);
+		const article = page.locator('[data-topic="typography"]');
+		await expect(article.locator('.topic-content')).toHaveAttribute('data-topic-state', 'ready');
+		const outline = article.getByRole('navigation', { name: 'On this page' });
+		const selectedTopic = page.locator('.book-panel a[aria-current="page"]').first();
+		await expect(selectedTopic).toBeVisible();
+		const first = outline.getByRole('link').first();
+		const next = outline.getByRole('link', { name: 'Type roles', exact: true });
+		await expect(first).toHaveAttribute('aria-current', 'location');
+
+		const globalIndicator = () => selectedTopic.evaluate(link => {
+			const style = getComputedStyle(link);
+			return [style.borderInlineStartWidth, style.borderInlineStartStyle, style.borderInlineStartColor];
+		});
+		const indicator = async (rail, global) => {
+			global ??= await globalIndicator();
+			const local = await outline.evaluate(outline => {
+				const current = outline.querySelector('a[aria-current="location"]');
+				const style = getComputedStyle(current);
+				const edge = getComputedStyle(outline).direction === 'rtl' ? 'right' : 'left';
+				return {
+					current: [style.borderInlineStartWidth, style.borderInlineStartStyle, style.borderInlineStartColor],
+					inactiveHaveNoIndicator: [...outline.querySelectorAll('a:not([aria-current])')].every(link => getComputedStyle(link).borderInlineStartWidth === '0px'),
+					aligned: Math.abs(current.getBoundingClientRect()[edge] - outline.querySelector('ol').getBoundingClientRect()[edge]) < 0.5,
+				};
+			});
+			assert.deepEqual(local.current, global);
+			assert.deepEqual(global.slice(0, 2), ['1px', 'solid']);
+			assert.equal(local.inactiveHaveNoIndicator, true);
+			if (rail) {
+				assert.equal(local.aligned, true, 'Current indicator overlays the rail divider');
+			}
+		};
+
+		for (const colorScheme of ['light', 'dark']) {
+			await page.emulateMedia({ colorScheme });
+			await indicator(true);
+		}
+		await outline.evaluate(element => { element.dir = 'rtl'; });
+		await indicator(true);
+		await outline.evaluate(element => { element.removeAttribute('dir'); });
+		await next.click();
+		await expect(next).toHaveAttribute('aria-current', 'location');
+		await expect(first).not.toHaveAttribute('aria-current', 'location');
+		await indicator(true);
+
+		const emphasis = outline.getByRole('link', { name: 'Emphasis', exact: true });
+		await article.locator('#typography-emphasis').evaluate(element => element.scrollIntoView({ block: 'start' }));
+		await expect(emphasis).toHaveAttribute('aria-current', 'location');
+		await indicator(true);
+
+		for (const colorScheme of ['light', 'dark']) {
+			await page.emulateMedia({ colorScheme, forcedColors: 'active' });
+			await page.mouse.move(0, 0);
+			assert.equal(await emphasis.evaluate(link => getComputedStyle(link).textDecorationLine.includes('underline')), true);
+			await emphasis.focus();
+			await page.keyboard.press('Tab');
+			await page.keyboard.press('Shift+Tab');
+			await emphasis.hover();
+			await indicator(true);
+			assert.equal(await emphasis.evaluate(link => link.matches(':focus-visible') && getComputedStyle(link).outlineStyle === 'solid'), true);
+		}
+
+		await page.emulateMedia({ forcedColors: 'none' });
+		await page.setViewportSize({ width: 800, height: 900 });
+		await indicator(false);
+		const comparisonIndicator = await globalIndicator();
+		await page.setViewportSize({ width: 1440, height: 900 });
+		panel.setScope({ operation: 'replace', topics: ['typography', 'layout'], active: 'typography', layout: 'compare' });
+		await expect(page.locator('#reference')).toHaveClass('comparison-layout');
+		await indicator(false, comparisonIndicator);
+	} finally {
+		await browser?.close();
+		await panel.close();
+	}
+});
+
+test('section navigation uses a sticky right rail when the article has room and a compact row otherwise', { timeout: 30000 }, async () => {
 	const panel = await createExplorer(root, { scope: { operation: 'all', active: 'typography' } });
 	let browser;
 	try {
@@ -381,37 +464,66 @@ test('section navigation stays compact beneath the sticky page title at every wi
 			const bounds = selector => article.querySelector(selector).getBoundingClientRect();
 			const content = bounds('.topic-content');
 			const outline = bounds('.article-outline');
+			const links = [...article.querySelectorAll('.article-outline a')].map(link => link.getBoundingClientRect());
+			const rail = article.closest('.explorer-article').clientWidth >= 1000
+				&& !article.closest('.comparison-layout');
 			return {
-				aligned: Math.abs(outline.left - content.left) < 1,
-				oneRow: outline.height < 48 && outline.top >= bounds('.topic-heading').bottom,
+				aligned: rail ? outline.left > content.right : Math.abs(outline.left - content.left) < 1,
+				direction: rail ? links.every((link, index) => !index || link.top >= links[index - 1].bottom)
+					: links.every(link => Math.abs(link.top - links[0].top) < 1),
 				overflow: document.documentElement.scrollWidth > innerWidth,
 			};
 		});
-		assert.deepEqual(await geometry(), { aligned: true, oneRow: true, overflow: false });
+		assert.deepEqual(await geometry(), { aligned: true, direction: true, overflow: false });
 		const specimen = await article.locator('.typography-style-list').elementHandle();
 		await outline.getByRole('link', { name: 'Emphasis', exact: true }).focus();
 		await page.keyboard.press('Enter');
 		await expect(article.locator('#typography-emphasis')).toBeFocused();
 		await expect(outline.getByRole('link', { name: 'Emphasis', exact: true })).toHaveAttribute('aria-current', 'location');
 		assert.equal(await outline.evaluate(element => element.getBoundingClientRect().top >= document.querySelector('.explorer-heading').getBoundingClientRect().bottom), true);
+		const railTop = (await outline.boundingBox()).y;
 		await article.locator('#typography-styles').evaluate(element => element.scrollIntoView({ block: 'start' }));
 		await expect(outline.getByRole('link', { name: 'Type roles', exact: true })).toHaveAttribute('aria-current', 'location');
+		assert.ok(Math.abs((await outline.boundingBox()).y - railTop) < 1, 'Right rail stays pinned while the article scrolls');
 		assert.equal(await specimen.evaluate(element => element.isConnected), true);
 		for (const colorScheme of ['light', 'dark']) {
 			await page.emulateMedia({ colorScheme });
-			for (const width of [320, 800, 1199, 1200, 1440]) {
+			for (const width of [320, 800, 1199, 1200, 1299, 1300, 1440, 800, 1440]) {
 				await page.setViewportSize({ width, height: 900 });
 				await page.evaluate(() => scrollTo(0, 0));
 				const layout = await geometry();
-				assert.deepEqual(layout, { aligned: true, oneRow: true, overflow: false }, `${colorScheme}, ${width}px`);
+				assert.deepEqual(layout, { aligned: true, direction: true, overflow: false }, `${colorScheme}, ${width}px`);
 			}
 		}
+		await page.setViewportSize({ width: 1440, height: 240 });
+		await page.mouse.move(0, 0);
+		const lastSection = await outline.getByRole('link').last().getAttribute('href');
+		await article.locator(lastSection).evaluate(element => element.scrollIntoView({ block: 'start' }));
+		await expect(outline.getByRole('link').last()).toHaveAttribute('aria-current', 'location');
+		await expect.poll(() => outline.evaluate(outline => {
+			const active = outline.querySelector('[aria-current="location"]').getBoundingClientRect();
+			const rail = outline.getBoundingClientRect();
+			return outline.scrollHeight > outline.clientHeight && outline.scrollTop > 0
+				&& active.top >= rail.top && active.bottom <= rail.bottom;
+		})).toBe(true);
+		const scrollY = await page.evaluate(() => window.scrollY);
+		await outline.hover();
+		await page.mouse.wheel(0, -100);
+		await expect.poll(() => outline.evaluate(outline => outline.scrollTop)).toBe(0);
+		assert.equal(await page.evaluate(() => window.scrollY), scrollY, 'Rail scroll does not move the article');
+		await page.emulateMedia({ forcedColors: 'active' });
+		await outline.getByRole('link').first().focus();
+		await page.keyboard.press('Tab');
+		assert.equal(await outline.evaluate(outline => outline.contains(document.activeElement)
+			&& document.activeElement.matches(':focus-visible')
+			&& getComputedStyle(document.activeElement).outlineStyle === 'solid'), true);
+		await page.setViewportSize({ width: 1440, height: 900 });
 		panel.setScope({ operation: 'replace', topics: ['typography', 'layout'], active: 'typography', layout: 'compare' });
 		await expect(page.locator('#reference')).toHaveClass('comparison-layout');
-		assert.deepEqual(await geometry(), { aligned: true, oneRow: true, overflow: false });
+		assert.deepEqual(await geometry(), { aligned: true, direction: true, overflow: false });
 		panel.setScope({ operation: 'replace', topics: ['typography'], layout: 'single' });
 		await expect(page.locator('#book-navigation')).toBeHidden();
-		assert.deepEqual(await geometry(), { aligned: true, oneRow: true, overflow: false });
+		assert.deepEqual(await geometry(), { aligned: true, direction: true, overflow: false });
 	} finally {
 		await browser?.close();
 		await panel.close();

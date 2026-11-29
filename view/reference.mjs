@@ -84,12 +84,14 @@ export function mountReference(root, props, host) {
 	context.append(header, outline);
 	root.replaceChildren(context, guidance, problem, content, actions, status);
 	const measureContext = () => {
-		const height = context.getBoundingClientRect().height;
-		const top = Number.parseFloat(getComputedStyle(context).top) || 0;
+		const sticky = getComputedStyle(context).display === 'contents' ? header : context;
+		const height = sticky.getBoundingClientRect().height;
+		const top = Number.parseFloat(getComputedStyle(sticky).top) || 0;
 		root.style.setProperty('--topic-scroll-offset', `${height ? height + top + 16 : 24}px`);
 	};
 	const contextObserver = new ResizeObserver(measureContext);
 	contextObserver.observe(context);
+	contextObserver.observe(header);
 	root.ownerDocument.defaultView.addEventListener('resize', measureContext);
 	const revealSection = target => {
 		for (let element = target; element && element !== content; element = element.parentElement) {
@@ -203,6 +205,8 @@ export function mountReference(root, props, host) {
 						const viewport = outline.getBoundingClientRect();
 						if (bounds.left < viewport.left) { outline.scrollLeft -= viewport.left - bounds.left; }
 						else if (bounds.right > viewport.right) { outline.scrollLeft += bounds.right - viewport.right; }
+						if (bounds.top < viewport.top) { outline.scrollTop -= Math.ceil(viewport.top - bounds.top); }
+						else if (bounds.bottom > viewport.bottom) { outline.scrollTop += Math.ceil(bounds.bottom - viewport.bottom); }
 					}
 				};
 				const window = root.ownerDocument.defaultView;
