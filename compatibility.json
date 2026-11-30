@@ -1,8 +1,8 @@
 {
 	"version": 1,
-	"viewerVersion": "0.6.0",
+	"viewerVersion": "0.6.2",
 	"bookVersion": 1,
 	"productRepository": "https://github.com/microsoft/vscode",
-	"productBranch": "chryw/design-system-docs-pr",
-	"productCommit": "937af1ab957e2a80c2e0ad28fee73499c95e80a7"
+	"productBranch": "main",
+	"productCommit": "b755f682b2043ac800357c416dd488cf6d2aace4"
 }

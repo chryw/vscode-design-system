@@ -13,17 +13,17 @@ Explore VS Code's design guidance alongside the tokens, APIs, and examples it de
    copilot plugin install vscode-design-system@vscode-design-system
    ```
 
-2. **Open the docs reference.** Start a Copilot session in a [prepared VS Code checkout](docs/setup.md#component-apis-and-live-examples) using **Open Agents Window**. Ask: “Open the Visual Studio Code Design System canvas using the shared branch https://github.com/microsoft/vscode/tree/chryw/design-system-docs-pr.”
+2. **Open the docs reference.** Start a Copilot session in a [prepared VS Code checkout](docs/setup.md#component-apis-and-live-examples) using **Open Agents Window**. Ask: “Open the Visual Studio Code Design System canvas using the shared branch https://github.com/microsoft/vscode/tree/main.”
 
-3. **Check the content version.** The reference currently follows the docs-only [microsoft/vscode#350445](https://github.com/microsoft/vscode/pull/350445), not experimental product changes. In an existing canvas, use the chevron beside **Refresh**, choose **Shared branch…**, and paste that branch URL. Your session's Git checkout is unchanged.
+3. **Check the content version.** The reference follows `main` in microsoft/vscode, where the design guidance landed with [microsoft/vscode#350445](https://github.com/microsoft/vscode/pull/350445). In an existing canvas, use the chevron beside **Refresh**, choose **Shared branch…**, and paste that branch URL. Your session's Git checkout is unchanged.
 
-Guidance and source-derived APIs need no build or installation in the downloaded source checkout. For live examples, [prepare a local docs-only checkout](docs/setup.md#prepare-the-docs-only-checkout). The source documents are draft guidance, not product-wide policy.
+Guidance and source-derived APIs need no build or installation in the downloaded source checkout. For live examples, [prepare a local checkout](docs/setup.md#prepare-a-content-checkout). The source documents are draft guidance, not product-wide policy.
 
 ### Set up with Copilot
 
 Share this README with Copilot or paste this prompt into a session with canvas support:
 
-> Set up the VS Code Design System Explorer from https://github.com/chryw/vscode-design-system. Follow its quick start and AGENTS.md from a VS Code session with its normal dependencies installed. Open the canvas with the shared content version https://github.com/microsoft/vscode/tree/chryw/design-system-docs-pr without switching my checkout. Reuse an existing panel through its owning chat. Prepare a separate docs-only checkout only for local authoring or live examples.
+> Set up the VS Code Design System Explorer from https://github.com/chryw/vscode-design-system. Follow its quick start and AGENTS.md from a VS Code session with its normal dependencies installed. Open the canvas with the shared content version https://github.com/microsoft/vscode/tree/main without switching my checkout. Reuse an existing panel through its owning chat. Prepare a separate local checkout only for local authoring or live examples.
 
 ## How it works
 
@@ -57,7 +57,7 @@ Before building or reviewing UI, browse the relevant foundation, component, or p
 
 ### Change guidance or product UI in `microsoft/vscode`
 
-Edit the owning spec, code, or fixture in your VS Code worktree. Choose **This session** to review saved local changes, then use **Refresh**. If a UI change affects existing guidance, review both in the same PR; new specifications are not required for every control. For agent-assisted work, use the [design-system skill in the docs contribution](https://github.com/microsoft/vscode/blob/chryw/design-system-docs-pr/.github/skills/design-system/SKILL.md).
+Edit the owning spec, code, or fixture in your VS Code worktree. Choose **This session** to review saved local changes, then use **Refresh**. If a UI change affects existing guidance, review both in the same PR; new specifications are not required for every control. For agent-assisted work, use the [design-system skill](https://github.com/microsoft/vscode/blob/main/.github/skills/design-system/SKILL.md).
 
 ### Change the explorer in this repository
 

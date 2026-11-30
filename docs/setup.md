@@ -2,14 +2,14 @@
 
 Follow the [quick start](../README.md#quick-start) to install and open the canvas.
 
-## Prepare the docs-only checkout
+## Prepare a content checkout
 
-From a prepared VS Code session, select **Shared branch…** in the canvas and enter `https://github.com/microsoft/vscode/tree/chryw/design-system-docs-pr`. No local branch switch or installation in the downloaded source checkout is needed.
+From a prepared VS Code session, select **Shared branch…** in the canvas and enter `https://github.com/microsoft/vscode/tree/main`. No local branch switch or installation in the downloaded source checkout is needed.
 
 For local authoring or live examples, reuse an existing checkout of that branch. If you need a separate checkout:
 
 ```sh
-git clone --depth 1 --branch chryw/design-system-docs-pr \
+git clone --depth 1 --branch main \
   https://github.com/microsoft/vscode.git vscode-design-system-docs
 ```
 
@@ -17,7 +17,7 @@ Open a Copilot session in that checkout. The current book is discovered from fou
 
 Each component chapter reads its owning code-local specification. The Source library indexes existing repository documents independently of authored chapters.
 
-The docs-only source is [microsoft/vscode#350445](https://github.com/microsoft/vscode/pull/350445); the tested revision is recorded in [`compatibility.json`](../compatibility.json). It does not include experimental product token, style, or motion changes. Motion remains browsable as guidance; source-defined interactive motion presentations remain supported in checkouts that provide them.
+The design guidance landed in `main` with [microsoft/vscode#350445](https://github.com/microsoft/vscode/pull/350445); the tested revision is recorded in [`compatibility.json`](../compatibility.json). Motion remains browsable as guidance; source-defined interactive motion presentations remain supported in checkouts that provide them.
 
 ## Component APIs and live examples
 
