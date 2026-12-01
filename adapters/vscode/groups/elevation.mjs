@@ -8,8 +8,10 @@ import { createColorResolver, readColorDefinitionFiles } from '../color-catalog.
 export function load({read,source,root}, palettes = []){
 	const elevationFile = '.github/skills/design-system/foundations/elevation.design.md';
 	const elevationText = read(elevationFile);
-	const tierStart = elevationText.indexOf('## Surface hierarchy');
-	const tierEnd = elevationText.indexOf('\n## What makes elevation', tierStart);
+	// The anchor keeps the tier section stable when its heading changes; older checkouts use the original heading.
+	const tierAnchor = elevationText.indexOf('<a id="elevation-tiers"></a>');
+	const tierStart = tierAnchor === -1 ? elevationText.indexOf('## Surface hierarchy') : elevationText.indexOf('\n## ', tierAnchor) + 1;
+	const tierEnd = tierStart > 0 ? elevationText.indexOf('\n## ', tierStart) : -1;
 	if (tierStart === -1 || tierEnd === -1) {
 		throw new Error('Elevation guidance changed. Update the source adapter.');
 	}

@@ -26,7 +26,7 @@ export function renderElevation(content, system, host) {
 		const result = node('section', undefined, 'article-section');
 		result.id = `elevation-${id}`;
 		result.append(node('h2', text.title), markup(text.description));
-		illustrate?.(result);
+		illustrate?.(result, text);
 		result.append(...text.paragraphs.map(markup));
 		return result;
 	};
@@ -94,7 +94,7 @@ export function renderElevation(content, system, host) {
 		applyTheme(guide.dataset.previewTheme);
 	});
 	preference.append(checkbox, document.createTextNode('Turn off part shadows'));
-	const shadows = section('shadows', result => {
+	const shadows = section('shadows', (result, text) => {
 		const scale = node('div', undefined, 'elevation-shadow-scale');
 		for (const role of authored.shadowRoles) {
 			const token = system.elevation.cssShadows.find(token => token.css === `--vscode-shadow-${role.id}`);
@@ -111,7 +111,7 @@ export function renderElevation(content, system, host) {
 			figure.append(stage, caption);
 			scale.append(figure);
 		}
-		result.append(preference, scale);
+		result.append(preference, scale, ...text.caption ? [markup(text.caption)] : []);
 	});
 	const role = section('role', result => {
 		const figure = node('figure', undefined, 'elevation-hosting');

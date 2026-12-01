@@ -263,16 +263,41 @@ test('elevation guidance and scenario captions come from the owning document and
 		fillGuidance: edited.construction.parts[0].description.startsWith('Changed fill guidance.'),
 		hostingCaption: edited.hosting.caption.startsWith('Changed hosting caption.'),
 	}, { consumerGuidance: true, modalGuidance: true, constructionCaption: true, fillGuidance: true, hostingCaption: true });
+	assert.deepEqual({
+		scenarios: updated.scenarios.map(scenario => scenario.title),
+		shadowRoles: updated.shadowRoles.map(role => role.id),
+		parts: updated.construction.parts.map(part => part.title),
+	}, {
+		scenarios: ['Navigate without losing the editor', 'Inspect a symbol in place', 'Jump to another file or command', 'Resolve a decision before continuing'],
+		shadowRoles: ['sm', 'md', 'lg', 'xl'],
+		parts: ['Fill and foreground', 'Boundary and shape', 'Shadow and receiving surface'],
+	});
 	for (const [from, to] of [
-		['id: "navigation"', 'id: "unsupported"'],
-		['      caption:\n        $text: "Inspection relationship"\n', ''],
-		['    caption:\n      $text: "Surface construction study"\n', ''],
+		['<a id="elevation-anatomy-caption"></a>\n', ''],
+		['<a id="elevation-role-caption"></a>\n', ''],
 		['  hosting:', '  hostingX:'],
-		['id: "lg"', 'id: "invented-shadow"'],
+		['    tokens:\n', '    tokenList:\n'],
 	]) {
 		assert.ok(read(file).includes(from), from);
 		assert.throws(() => specification(amend(file, text => text.replace(from, to)), 'elevation'), /Invalid authored chapter: elevation/, from);
 	}
+});
+
+test('specimen rows come from subsections that stay with their section rather than becoming guidance', () => {
+	const file = '.github/skills/design-system/foundations/spacing.design.md';
+	const spacing = specification(amend(file, text => text.replace('### Gap between siblings', '<a id="spacing-gap"></a>\n### Gap between siblings')), 'spacing');
+	const colors = specification(amend('.github/skills/design-system/foundations/colors.design.md', text => text.replace('### Warning', '### Caution')), 'colors');
+	assert.deepEqual({
+		ownership: spacing.authored.ownership.map(([title]) => title),
+		ownershipDescription: spacing.authored.sections.ownership.description.includes('Gap between siblings'),
+		guidance: spacing.sourceSections.map(section => section.title),
+		statusRoles: colors.authored.statusRoles.map(([title]) => title),
+	}, {
+		ownership: ['Padding inside a surface', 'Gap between siblings', 'Margin outside an element'],
+		ownershipDescription: false,
+		guidance: ['Build and review'],
+		statusRoles: ['Error', 'Caution', 'Information', 'Success'],
+	});
 });
 
 test('a saved authored edit invalidates only its dependent topic and refresh rereads its Markdown', { timeout: 10000 }, async () => {

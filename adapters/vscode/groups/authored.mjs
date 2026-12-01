@@ -14,6 +14,8 @@ const requiredSections = {
 	layout: ['hierarchy', 'responsive'], elevation: ['tiers', 'anatomy', 'scenarios', 'shadows', 'guidance', 'role'],
 	theming: ['guidance', 'comparison'], colors: ['usage', 'surfaces', 'accent', 'feedback', 'states', 'palette'],
 };
+// Two-column specimen rows that a section's `###` subsections supply as `[heading, body]` when front matter omits them.
+const subsectionRows = { spacing: { relationships: 'grouping', ownership: 'ownership' }, colors: { statusRoles: 'feedback' } };
 
 export function contentPath(file) {
 	if (typeof file !== 'string' || !/^(?:content|pages)\/[a-z0-9/-]+\.(?:json|md)$/.test(file)
@@ -84,6 +86,33 @@ export function readSpecification(read, topic, repository) {
 		const key = required.find(key => heading.aliases.includes(`${topic}-${key}`));
 		return key ? [{ key, heading, id: `${topic}-${key}` }] : [];
 	});
+	const sectionEnd = heading => document.headings.slice(document.headings.indexOf(heading) + 1)
+		.find(item => item.level <= heading.level)?.startOffset ?? document.markdown.length;
+	// A bound section's direct subsections can supply specimen copy. `<a id="<topic>-<key>-caption">` marks the
+	// subsection that captions the section's illustration; the illustration renders at that position.
+	const outlines = Object.fromEntries(bindings.map(({ key, heading }) => {
+		const end = sectionEnd(heading);
+		const children = document.headings.filter(item => item.offset > heading.offset && item.offset < end && item.level === heading.level + 1);
+		return [key, {
+			intro: document.markdown.slice(heading.bodyOffset, children[0]?.startOffset ?? end).trim(),
+			children: children.map((child, index) => {
+				const stop = children[index + 1]?.startOffset ?? end;
+				return {
+					heading: child, title: child.title, aliases: child.aliases, caption: child.aliases.includes(`${topic}-${key}-caption`),
+					body: document.markdown.slice(child.bodyOffset, stop).trim(), markdown: document.markdown.slice(child.offset, stop).trim(),
+				};
+			}),
+		}];
+	}));
+	const taken = new Set();
+	const take = child => { taken.add(child.heading); return child; };
+	for (const outline of Object.values(outlines)) { outline.children.filter(child => child.caption).forEach(take); }
+	for (const [field, key] of Object.entries(subsectionRows[topic] ?? {})) {
+		if (composed && specimens[field] === undefined && outlines[key]?.children.length) {
+			specimens[field] = outlines[key].children.map(child => [take(child).title, child.body]);
+		}
+	}
+	if (composed && topic === 'elevation') { deriveElevation(specimens, outlines, take); }
 	// A heading whose own body is empty and whose every subheading supplies specimen or section copy only holds that copy.
 	const holdsConsumedCopy = heading => {
 		const index = document.headings.indexOf(heading);
@@ -92,7 +121,9 @@ export function readSpecification(read, topic, repository) {
 		return children.length > 0 && children.every(child => consumed.has(child.title))
 			&& !document.markdown.slice(heading.bodyOffset, children[0].startOffset).trim();
 	};
-	const unbound = document.headings.filter(heading => !bindings.some(binding => binding.heading === heading)
+	// Subsections render with their bound section, so their anchors do not select separate guidance.
+	const unbound = document.headings.filter(heading => !bindings.some(binding => binding.heading === heading
+		|| heading.offset > binding.heading.offset && heading.offset < sectionEnd(binding.heading))
 		&& heading.level > 1 && heading.title !== 'Introduction');
 	const explicit = unbound.filter(heading => heading.aliases.length);
 	const guidance = explicit.length && composed ? explicit
@@ -116,7 +147,7 @@ export function readSpecification(read, topic, repository) {
 			}
 		}
 		labels[key] = label ?? copy.title ?? section.title;
-		return [key, { title: section.title, description: section.markdown, paragraphs: [], source: section.source, ...copy }];
+		return [key, { title: section.title, ...composeSection(outlines[key], section.markdown, taken), source: section.source, ...copy }];
 	}));
 	const authored = {
 		...specimens,
@@ -140,6 +171,53 @@ export function readSpecification(read, topic, repository) {
 		authored,
 		sourceSections,
 	};
+}
+
+/**
+ * Without consumed subsections, a section renders whole. Otherwise its introduction and remaining subsections render
+ * in Markdown order: those before the caption precede the illustration and the rest follow it.
+ */
+function composeSection(outline, markdown, taken) {
+	if (!outline.children.some(child => taken.has(child.heading))) { return { description: markdown, paragraphs: [] }; }
+	const at = outline.children.findIndex(child => child.caption);
+	const kept = children => children.filter(child => !taken.has(child.heading)).map(child => child.markdown);
+	return {
+		description: [outline.intro, ...kept(at < 0 ? outline.children : outline.children.slice(0, at))].filter(Boolean).join('\n\n'),
+		paragraphs: at < 0 ? [] : kept(outline.children.slice(at + 1)),
+		...(at < 0 ? {} : { caption: outline.children[at].body }),
+	};
+}
+
+/**
+ * Derives Elevation's diagram copy from its Markdown: construction cues pair in order with their token lists, each
+ * scenario leads with its relationship summary, and `elevation-shadow-<id>` anchors select shadow-role notes.
+ */
+function deriveElevation(specimens, outlines, take) {
+	const { anatomy, role, scenarios, shadows } = outlines;
+	const caption = outline => outline?.children.find(child => child.caption)?.body;
+	const construction = specimens.construction;
+	if (construction && !construction.parts && Array.isArray(construction.tokens) && anatomy) {
+		const cues = anatomy.children.filter(child => !child.caption);
+		const { tokens, ...rest } = construction;
+		specimens.construction = { ...rest, caption: rest.caption ?? caption(anatomy),
+			parts: tokens.map((list, index) => cues[index] && { title: take(cues[index]).title, description: cues[index].body, tokens: list }) };
+	}
+	if (specimens.hosting && specimens.hosting.caption === undefined) {
+		specimens.hosting = { ...specimens.hosting, caption: caption(role) };
+	}
+	if (!specimens.scenarios && scenarios) {
+		specimens.scenarios = scenarios.children.filter(child => !child.caption).map(child => {
+			const [summary, ...rest] = take(child).body.split(/\n\s*\n/);
+			return { id: child.aliases[0]?.replace(/^elevation-/, '') ?? child.heading.id, title: child.title,
+				caption: summary, description: rest.join('\n\n') };
+		});
+	}
+	if (!specimens.shadowRoles && shadows) {
+		specimens.shadowRoles = shadows.children.flatMap(child => {
+			const id = child.aliases.map(alias => alias.match(/^elevation-shadow-(?<id>[a-z0-9]+)$/)?.groups.id).find(Boolean);
+			return id ? [{ id, description: take(child).body }] : [];
+		});
+	}
 }
 
 export function resolveContent(value, read, { source } = {}) {
@@ -206,16 +284,15 @@ function validateChapter(authored, topic, hasGuidance) {
 			!context || !['control', 'contained', 'overlay'].includes(context.kind) || !text(context.label) || !text(context.token)))
 		|| topic === 'elevation' && (!text(authored.markdownSource)
 			|| !authored.construction || !text(authored.construction.caption) || !rows([authored.construction.labels], 3)
-			|| !Array.isArray(authored.construction.parts) || authored.construction.parts.length !== 3
+			|| !Array.isArray(authored.construction.parts) || !authored.construction.parts.length
 			|| authored.construction.parts.some(part => !part || !text(part.title) || !text(part.description)
 				|| !Array.isArray(part.tokens) || !part.tokens.length || !part.tokens.every(text))
 			|| !authored.hosting || !text(authored.hosting.caption) || !rows([authored.hosting.labels], 4)
-			|| !Array.isArray(authored.scenarios) || authored.scenarios.length !== 4
-			|| authored.scenarios.some((scenario, index) => !scenario
-				|| scenario.id !== ['navigation', 'inspection', 'picker', 'decision'][index]
+			|| !Array.isArray(authored.scenarios) || !authored.scenarios.length
+			|| authored.scenarios.some(scenario => !scenario || !/^[a-z0-9-]+$/.test(scenario.id)
 				|| !text(scenario.title) || !text(scenario.description) || !text(scenario.caption))
-			|| !Array.isArray(authored.shadowRoles) || authored.shadowRoles.length !== 4
-			|| authored.shadowRoles.some((role, index) => !role || role.id !== ['sm', 'md', 'lg', 'xl'][index] || !text(role.description)))
+			|| !Array.isArray(authored.shadowRoles) || !authored.shadowRoles.length
+			|| authored.shadowRoles.some(role => !role || !/^[a-z0-9]+$/.test(role.id) || !text(role.description)))
 		|| topic === 'theming' && !text(authored.specimen)
 		|| topic === 'colors' && (!rows(authored.roles, 2) || !rows(authored.statusRoles, 2)
 			|| !['surfaces', 'accent', 'feedback', 'states'].every(id => rows([authored.previews?.[id]], 2)))
