@@ -106,6 +106,14 @@ export function markdown(text, headingLevel = 3, options = {}) {
 			table = undefined; paragraph = undefined; lists.length = 0;
 			continue;
 		}
+		const example = !comment && line.match(/^\s*<!--\s*design-example:\s*(?<id>[a-z0-9]+(?:-[a-z0-9]+)*)\s*-->\s*$/);
+		if (example) {
+			const placeholder = document.createElement('div');
+			placeholder.dataset.designExample = example.groups.id;
+			content.append(placeholder);
+			table = undefined; paragraph = undefined; lists.length = 0;
+			continue;
+		}
 		if (comment || /^\s*<!--/.test(line)) {
 			comment = !line.includes('-->');
 			continue;

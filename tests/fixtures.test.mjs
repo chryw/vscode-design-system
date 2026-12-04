@@ -10,7 +10,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
-import { loadFixtureCatalog as load } from '../adapters/vscode/fixtures.mjs';
+import { fixtureFilesFor, loadFixtureCatalog as load } from '../adapters/vscode/fixtures.mjs';
 import { repository } from './repository-helpers.mjs';
 
 const loadFixtureCatalog = (root, url, signal, tree) => load(root, url, signal, tree, repository);
@@ -88,6 +88,19 @@ test('a cold component request automatically starts its checkout renderer and al
 		variants: ['baseUI/Buttons/Dark'],
 		closed: [true, true],
 	});
+});
+
+test('shared examples participate in live catalog discovery and portable fixture selection', async t => {
+	const { root, state } = fixtureProject(t);
+	const example = { id: 'example/pattern/actions', name: 'Pattern', groups: ['baseUI/Buttons'], exampleId: 'actions', docs: { summary: '' } };
+	const catalog = await load(root, '', undefined, undefined, { ...repository, exampleControls: [example] });
+	assert.deepEqual(catalog.controls.find(control => control.id === example.id).variants.map(variant => variant.id), ['baseUI/Buttons/Dark']);
+	assert.match(state.calls.find(call => call.request.name === 'list_fixtures').request.arguments.fixtureIdRegex, /baseUI\/Buttons/);
+	const file = 'src/vs/feature/buttons.fixture.ts';
+	mkdirSync(path.join(root, 'src/vs/feature'), { recursive: true });
+	writeFileSync(path.join(root, file), 'defineFixtureGroup({ path: "baseUI/Buttons" }, {});');
+	assert.deepEqual(fixtureFilesFor(root, [example]), [file]);
+	assert.throws(() => fixtureFilesFor(root, [{ ...example, groups: ['missing/Fixture'] }]), /No fixture module declares missing\/Fixture/);
 });
 
 test('subsequent discovery reuses the shared renderer after closing its discovery client', async t => {

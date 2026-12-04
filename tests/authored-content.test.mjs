@@ -9,9 +9,9 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { catalog, controls, validateBook, createControls, repository } from './repository-helpers.mjs';
+import { catalog, controls, validateBook, createControls, readRepository, repository } from './repository-helpers.mjs';
 import { contentText, sectionContent } from '../view/page-content.mjs';
-import { bookRoot, markdownSection, readContent, readPage, readSpecification, resolveContent } from '../adapters/vscode/groups/authored.mjs';
+import { bookRoot, currentSpecification, markdownSection, readContent, readPage, readSpecification, resolveContent } from '../adapters/vscode/groups/authored.mjs';
 import { load as loadComponent } from '../adapters/vscode/groups/components.mjs';
 import { vscodeAdapter } from '../adapters/vscode/readers.mjs';
 import { TopicStore } from '../runtime/store.mjs';
@@ -144,6 +144,27 @@ test('authored chapter definitions come from owning front matter without a hand-
 		/identity or presentation changed; reload the checkout/);
 });
 
+test('example bindings are inventoried and changed bindings require checkout reload', t => {
+	const fixture = createDocumentCheckout(t);
+	const file = '.github/skills/design-system/patterns/example-pattern.design.md';
+	const text = '---\ntitle: Example pattern\nkind: pattern\nexamples:\n  actions: baseUI/Buttons\n---\n# Example pattern\n\n## Usage\n\nExplanation.\n\n<!-- design-example: actions -->\n';
+	fixture.write(file, text);
+	const projection = readRepository(fixture.root);
+	const reader = requested => readFileSync(path.join(fixture.root, requested), 'utf8');
+	const chapter = readSpecification(reader, 'example-pattern', projection);
+	assert.deepEqual({
+		control: projection.exampleControls.find(control => control.exampleId === 'actions'),
+		fixture: projection.getTopic('example-pattern').fixture,
+		marker: chapter.sourceSections[0].markdown.includes('<!-- design-example: actions -->'),
+	}, {
+		control: { id: 'example/example-pattern/actions', name: 'Example pattern', groups: ['baseUI/Buttons'], docs: { summary: '' }, exampleId: 'actions' },
+		fixture: true, marker: true,
+	});
+	fixture.write(file, text.replace('baseUI/Buttons', 'baseUI/Inputs'));
+	assert.throws(() => readSpecification(reader, 'example-pattern', projection), /example bindings changed; reload the checkout/);
+	assert.throws(() => parseSpecMetadata(text.replace('  actions: baseUI/Buttons', '  {}'), file, 'pattern'), /invalid design specification metadata/);
+});
+
 test('section copy labels the outline, retitles the heading, and consumed copy is not repeated as guidance', () => {
 	const file = '.github/skills/design-system/foundations/typography.design.md';
 	const label = '  emphasis:\n    label: "Emphasis"\n';
@@ -264,22 +285,24 @@ test('elevation guidance and scenario captions come from the owning document and
 		hostingCaption: edited.hosting.caption.startsWith('Changed hosting caption.'),
 	}, { consumerGuidance: true, modalGuidance: true, constructionCaption: true, fillGuidance: true, hostingCaption: true });
 	assert.deepEqual({
+		scenarioIds: updated.scenarios.map(scenario => scenario.id),
 		scenarios: updated.scenarios.map(scenario => scenario.title),
 		shadowRoles: updated.shadowRoles.map(role => role.id),
 		parts: updated.construction.parts.map(part => part.title),
 	}, {
+		scenarioIds: ['navigation', 'inspection', 'picker', 'decision'],
 		scenarios: ['Navigate without losing the editor', 'Inspect a symbol in place', 'Jump to another file or command', 'Resolve a decision before continuing'],
 		shadowRoles: ['sm', 'md', 'lg', 'xl'],
 		parts: ['Fill and foreground', 'Boundary and shape', 'Shadow and receiving surface'],
 	});
-	for (const [from, to] of [
-		['<a id="elevation-anatomy-caption"></a>\n', ''],
-		['<a id="elevation-role-caption"></a>\n', ''],
-		['  hosting:', '  hostingX:'],
-		['    tokens:\n', '    tokenList:\n'],
+	for (const [from, to, error] of [
+		['<a id="elevation-anatomy-caption"></a>\n', '', /Invalid authored chapter: elevation/],
+		['<a id="elevation-role-caption"></a>\n', '', /Invalid authored chapter: elevation/],
+		['  hosting:', '  hostingX:', /specimens\.hostingX is not read/],
+		['    tokens:\n', '    tokenList:\n', /specimens\.construction\.tokenList is not read/],
 	]) {
 		assert.ok(read(file).includes(from), from);
-		assert.throws(() => specification(amend(file, text => text.replace(from, to)), 'elevation'), /Invalid authored chapter: elevation/, from);
+		assert.throws(() => specification(amend(file, text => text.replace(from, to)), 'elevation'), error, from);
 	}
 });
 
@@ -287,16 +310,78 @@ test('specimen rows come from subsections that stay with their section rather th
 	const file = '.github/skills/design-system/foundations/spacing.design.md';
 	const spacing = specification(amend(file, text => text.replace('### Gap between siblings', '<a id="spacing-gap"></a>\n### Gap between siblings')), 'spacing');
 	const colors = specification(amend('.github/skills/design-system/foundations/colors.design.md', text => text.replace('### Warning', '### Caution')), 'colors');
+	const colorRoles = specification(amend('.github/skills/design-system/foundations/colors.design.md',
+		text => text.replace('### Text and icons', '### Text and symbols')), 'colors');
 	assert.deepEqual({
 		ownership: spacing.authored.ownership.map(([title]) => title),
 		ownershipDescription: spacing.authored.sections.ownership.description.includes('Gap between siblings'),
 		guidance: spacing.sourceSections.map(section => section.title),
+		roles: colorRoles.authored.roles.map(([title]) => title),
 		statusRoles: colors.authored.statusRoles.map(([title]) => title),
 	}, {
 		ownership: ['Padding inside a surface', 'Gap between siblings', 'Margin outside an element'],
 		ownershipDescription: false,
 		guidance: ['Build and review'],
+		roles: ['Text and symbols', 'Surfaces', 'Boundaries'],
 		statusRoles: ['Error', 'Caution', 'Information', 'Success'],
+	});
+});
+
+test('front matter that no chapter reads fails instead of accumulating', () => {
+	const shape = '.github/skills/design-system/foundations/shape.design.md';
+	const spacing = '.github/skills/design-system/foundations/spacing.design.md';
+	const [illustration, content, motion] = ['illustration', 'content', 'motion'].map(id => `.github/skills/design-system/foundations/${id}.design.md`);
+	const unpresented = yaml => text => text.replace('kind: "foundation"\n', `kind: "foundation"\n${yaml}\n`);
+	const errors = [
+		['shape', amend(shape, text => text.replace('specimens:\n', 'specimens:\n  caption: "Unused"\n'))],
+		['shape', amend(shape, text => text.replace('      token: "cornerRadius.small"', '      token: "cornerRadius.small"\n      note: "Unused"'))],
+		['spacing', amend(spacing, text => text.replace('sectionCopy:\n', 'sectionCopy:\n  unbound:\n    label: "Unused"\n'))],
+		['spacing', amend(spacing, text => text.replace('    label: "Relationships"', '    label: "Relationships"\n    summary: "Unused"'))],
+		['spacing', amend(spacing, text => text.replace('    label: "Relationships"', '    label: "Relationships"\n    paragraphs: ["Unused"]'))],
+		['spacing', amend(spacing, text => text.replace('      - id: "association"', '      - id: "association"\n        context: "Unused"'))],
+		// A generic chapter reads its source sections, not legacy renderer selections.
+		['illustration', amend(illustration, unpresented('specimens:\n  headingOrder: ["Unused"]'))],
+		['content', amend(content, unpresented('sectionCopy:\n  usage:\n    label: "Unused"'))],
+		['content', amend(content, unpresented('specimens:\n  headingOrder: ["Voice"]'))],
+	].map(([topic, reader]) => {
+		try { specification(reader, topic); return undefined; } catch (error) { return error.message; }
+	});
+	const motionRepository = { projection: { designSpecs: [{ id: 'motion', path: motion, kind: 'foundation', presentation: 'motion' }] } };
+	for (const specimens of ['  textSource: "notes.md"\n  bindings: {}', '  textSource: "notes.md"\n  caption: "Unused"']) {
+		const reader = amend(motion, unpresented(`presentation: "motion"\nspecimens:\n${specimens}`));
+		try { currentSpecification(reader, 'motion', motionRepository); errors.push(undefined); } catch (error) { errors.push(error.message); }
+	}
+	assert.deepEqual(errors.map(message => message?.match(/: (?<path>\S+) is not read by the Design System Explorer/)?.groups.path), [
+		'specimens.caption', 'specimens.contexts[0].note', 'sectionCopy.unbound', 'sectionCopy.grouping.summary',
+		'sectionCopy.grouping.paragraphs', 'specimens.spacing.patterns[0].context',
+		'specimens.headingOrder', 'sectionCopy.usage', 'specimens.headingOrder', undefined, 'specimens.caption',
+	]);
+	const unpresentedShape = amend(shape, text => text.replace('presentation: "foundations"\n', ''));
+	const shapeRepository = { projection: { designSpecs: [{ ...repository.projection.designSpecs.find(spec => spec.id === 'shape'), presentation: undefined }] } };
+	assert.throws(() => currentSpecification(unpresentedShape, 'shape', shapeRepository), /specimens\.contexts is not read/);
+});
+
+test('typography specimen text and token rows derive from Markdown subsections', () => {
+	const file = '.github/skills/design-system/foundations/typography.design.md';
+	const authored = specification(amend(file, text => text
+		.replace('Code with precision, collaborate with or orchestrate a team of agents, and continue your work wherever you are.',
+			'Changed typography sample.')
+		.replace('Workbench baseline: {fontSize}', 'Changed baseline: {fontSize}')
+		.replace('Supporting description · body2', 'Supporting details · body2')), 'typography').authored;
+	assert.deepEqual({
+		sampleText: authored.sampleText,
+		baseline: authored.baseline,
+		composition: authored.composition.map(([, text]) => text),
+	}, {
+		sampleText: 'Changed typography sample.',
+		baseline: 'Changed baseline: {fontSize} text with {lineHeight} line-height. Individual widgets can override this.',
+		composition: [
+			'Review your workspace',
+			'The heading leads, supporting text stays readable, and compact labels identify context without competing.',
+			'Supporting details · body2',
+			'Section label · label1',
+			'Metadata badge · label3',
+		],
 	});
 });
 
@@ -473,10 +558,8 @@ test('invalid manifests, content shapes, and source bindings fail instead of bec
 	}
 	const file = '.github/skills/design-system/foundations/typography.design.md';
 	for (const [from, to, expected] of [
-		['      - "Metadata badge · label3"\n', '', /Invalid authored chapter: typography/],
-		['  sampleText:', '  sampleTextX:', /Invalid authored chapter: typography/],
-		['$text: "Hierarchy in practice"', '$text: "Missing source section"', /Expected one section/],
-		['$text: "Hierarchy in practice"', '$unknown: "Hierarchy in practice"', /Unsupported book content binding/],
+		['      - "fontSize.label3"\n', '', /Typography composition needs one Markdown subsection per token/],
+		['    tokens:\n', '    tokensX:\n', /Invalid authored chapter: typography/],
 	]) {
 		assert.ok(read(file).includes(from), from);
 		assert.throws(() => specification(amend(file, text => text.replace(from, to)), 'typography'), expected, to);

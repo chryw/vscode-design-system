@@ -96,7 +96,7 @@ export function selectFixtureSession(sessions, explorerUrl) {
 }
 
 export async function loadFixtureCatalog(root, explorerUrl, signal, afterSourceTreeId, repository) {
-	const { controls, motionControls } = repository;
+	const { controls, motionControls, exampleControls } = repository;
 	if (!existsSync(path.join(root, 'node_modules/@vscode/component-explorer-cli/dist/index.js'))) {
 		throw new Error('This checkout has no Component Explorer CLI dependency. Restore its independent repository dependencies, then reconnect. The renderer starts automatically.');
 	}
@@ -154,7 +154,7 @@ export async function loadFixtureCatalog(root, explorerUrl, signal, afterSourceT
 			throw new Error('Only this checkout’s current Component Explorer session can be embedded. Other worktree sessions are not used.');
 		}
 		const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-		const inventory = [...controls, ...motionControls];
+		const inventory = [...controls, ...motionControls, ...(exampleControls ?? [])];
 		const groups = inventory.flatMap(control => control.groups);
 		const fixtures = readResult(await client.callTool({
 			name: 'list_fixtures',

@@ -54,6 +54,9 @@ export function parseSpecMetadata(text, file, expectedKind) {
 		|| metadata.status === 'deprecated' && metadata.replacedBy === undefined
 		|| metadata.replacedBy !== undefined && (isDraft || metadata.status !== undefined && metadata.status !== 'deprecated')
 		|| metadata.component !== undefined && expectedKind !== 'component'
+		|| metadata.examples !== undefined && (!metadata.examples || typeof metadata.examples !== 'object' || Array.isArray(metadata.examples) || !Object.keys(metadata.examples).length
+			|| Object.entries(metadata.examples).some(([id, group]) => !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)
+				|| typeof group !== 'string' || !/^[\w-]+(?:\/[\w-]+)*$/.test(group)))
 		|| metadata.presentation !== undefined && !['guidance', 'typography', 'foundations', 'theming', 'icons', 'motion', 'tokens'].includes(metadata.presentation)
 		|| metadata.specimens !== undefined && (!metadata.specimens || typeof metadata.specimens !== 'object' || Array.isArray(metadata.specimens))
 		|| metadata.sectionCopy !== undefined && (!metadata.sectionCopy || typeof metadata.sectionCopy !== 'object' || Array.isArray(metadata.sectionCopy))
@@ -69,6 +72,7 @@ export function parseSpecMetadata(text, file, expectedKind) {
 		aliases: metadata.aliases ?? [], legacyPaths: metadata.legacyPaths ?? [], replacedBy: metadata.replacedBy,
 		order: metadata.order, hidden: metadata.hidden, references: metadata.references ?? [],
 		...(metadata.component === undefined ? {} : { component: componentMetadata(metadata.component) }),
+		examples: metadata.examples,
 		presentation: metadata.presentation, specimens: metadata.specimens,
 		sectionCopy: metadata.sectionCopy,
 		tokenDomain: metadata.tokenDomain,
@@ -151,7 +155,8 @@ export function readGeneratedBook(root) {
 	const topics = shared.map(spec => ({
 		id: spec.id, title: spec.title, group: spec.kind === 'foundation' ? 'Foundations' : 'Patterns',
 		section: spec.id, renderer: legacy ? rendererFor(spec) : spec.presentation ?? 'guidance', aliases: [...spec.aliases, ...spec.legacyPaths],
-		compare: !spec.replacedBy, fixture: liveExampleChapters.has(spec.id) && (legacy || spec.presentation !== undefined && spec.presentation !== 'guidance'),
+		compare: !spec.replacedBy, fixture: Boolean(Object.keys(spec.examples ?? {}).length)
+			|| liveExampleChapters.has(spec.id) && (legacy || spec.presentation !== undefined && spec.presentation !== 'guidance'),
 		hidden: Boolean(spec.replacedBy) || spec.hidden === true, kind: spec.kind,
 		isDraft: spec.isDraft, ...(spec.replacedBy ? { replacedBy: specTopicId(spec.replacedBy, specs) } : {}),
 		page: legacy ? `content/topics/${spec.id}.json` : spec.path, references: spec.references,

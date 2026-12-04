@@ -18,6 +18,7 @@ export function load({ read, source, repository }) {
 	if (!definition || !Array.isArray(definition.patterns) || !definition.patterns.length || !Array.isArray(definition.responsive)) {
 		throw new Error('Invalid spacing pattern content');
 	}
+	const document = authored ? parseDocument(read(spec.path), { id: spec.path }) : undefined;
 	const rule = ({ file, selector, properties }) => {
 		if (typeof file !== 'string' || !/^src\/[\w/.-]+\.css$/.test(file) || file.split('/').includes('..')
 			|| typeof selector !== 'string' || !selector || !Array.isArray(properties) || !properties.length
@@ -41,18 +42,20 @@ export function load({ read, source, repository }) {
 		});
 		return { selector, declarations, source: source(file, match.index) };
 	};
+	const bindRule = (binding, file) => rule({ ...binding, file: binding.file ?? file });
 	return {
 		spacing: {
 			patterns: definition.patterns.map(binding => {
-				const section = authored ? documentSection(parseDocument(read(spec.path), { id: spec.path }), { heading: binding.heading }) : undefined;
+				const section = document ? documentSection(document, binding.heading
+					? { heading: binding.heading } : { anchor: `spacing-pattern-${binding.id}` }) : undefined;
 				const pattern = section ? { ...binding, title: section.title, guidance: section.markdown } : binding;
-				if (!pattern || !['id', 'title', 'guidance', 'context'].every(key => typeof pattern[key] === 'string')
+				if (!pattern || !['id', 'title', 'guidance'].every(key => typeof pattern[key] === 'string')
 					|| !Array.isArray(pattern.rules) || !pattern.rules.length) {
 					throw new Error('Invalid spacing pattern');
 				}
-				return { ...pattern, rules: pattern.rules.map(rule) };
+				return { ...pattern, rules: pattern.rules.map(item => bindRule(item, definition.patternsFile)) };
 			}),
-			responsive: definition.responsive.map(rule),
+			responsive: definition.responsive.map(item => bindRule(item, definition.responsiveFile)),
 		},
 	};
 }

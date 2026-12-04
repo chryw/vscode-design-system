@@ -20,6 +20,81 @@ import { hasRichMotion } from './motion-helpers.mjs';
 const root = workspaceRoot;
 const widths = [320, 390, 500, 800, 1440];
 
+test('shared examples render in guidance and component sections and report unavailable or invalid examples', { timeout: 60000 }, async t => {
+	const fixture = createDocumentCheckout(t);
+	const bindings = 'examples:\n  actions: "baseUI/Buttons"\n';
+	const marker = '<!-- design-example: actions -->';
+	fixture.write('.github/skills/design-system/foundations/example-foundation.design.md',
+		`---\ntitle: Example foundation\nkind: foundation\n${bindings}---\n# Example foundation\n\n## Usage\n\nExplanation before.\n\n${marker}\n\nExplanation after.\n`);
+	fixture.write('.github/skills/design-system/patterns/example-pattern.design.md',
+		`---\ntitle: Example pattern\nkind: pattern\n${bindings}---\n# Example pattern\n\n## Usage\n\nExplanation before.\n\n${marker}\n\nExplanation after.\n`);
+	const componentFile = 'src/vs/feature/example-control.design.md';
+	const componentBindings = 'examples:\n  actions: "baseUI/Buttons"\n  details: "baseUI/Buttons"\n';
+	fixture.write(componentFile,
+		`---\ntitle: Example control\nkind: component\n${componentBindings}---\n# Example control\n\n## Overview\n\nOverview.\n\n## Usage\n\nExplanation before.\n\n${marker}\n\nExplanation after.\n\n## Preview\n\nPreview.\n\n## Accessibility\n\nAccessible usage.\n\n<!-- design-example: details -->\n`);
+	const panel = await createExplorer(fixture.root, { scope: { operation: 'all', active: 'example-foundation' } });
+	let browser;
+	try {
+		browser = await chromium.launch({ headless: true });
+		const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+		const errors = [];
+		page.on('pageerror', error => errors.push(error.message));
+		await mockFixtureRenderer(page, fixture.root, ['example/example-foundation/actions', 'example/example-pattern/actions', 'example/example-control/actions', 'example/example-control/details']);
+		for (const id of ['example-foundation', 'example-pattern', 'component-example-control']) {
+			panel.setScope({ operation: 'all', active: id });
+			await page.goto(panel.url);
+			const article = page.locator(`[data-topic="${id}"]`);
+			await expect(article.locator('.topic-content')).toHaveAttribute('data-topic-state', 'ready');
+			const example = article.locator('[data-design-example="actions"]');
+			await example.scrollIntoViewIfNeeded();
+			await expect(example.locator('.control-stage')).toHaveAttribute('data-preview-state', 'ready');
+			assert.deepEqual(await example.evaluate(element => ({
+				before: element.previousElementSibling.textContent,
+				after: element.nextElementSibling.textContent,
+				iframeTitle: element.querySelector('iframe').title,
+			})), { before: 'Explanation before.', after: 'Explanation after.', iframeTitle: `${id === 'component-example-control' ? 'Example control' : id === 'example-pattern' ? 'Example pattern' : 'Example foundation'}: Light, interactive fixture` });
+			await expect(example.getByRole('link', { name: 'Open in Component Explorer' })).toBeVisible();
+			if (id === 'example-pattern') {
+				await page.setViewportSize({ width: 320, height: 900 });
+				await example.getByRole('radio', { name: 'Dark', exact: true }).focus();
+				await page.keyboard.press('Space');
+				await expect(example.getByRole('radio', { name: 'Dark', exact: true })).toBeChecked();
+				await expect(example.locator('iframe')).toHaveAttribute('title', 'Example pattern: Dark, interactive fixture');
+				assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+				await page.setViewportSize({ width: 1100, height: 900 });
+			}
+			if (id === 'component-example-control') {
+				const accessibility = article.locator('#component-accessibility [data-design-example="details"]');
+				await accessibility.scrollIntoViewIfNeeded();
+				await expect(accessibility.locator('.control-stage')).toHaveAttribute('data-preview-state', 'ready');
+			}
+		}
+		await page.unroute('**/api/fixtures*');
+		await page.route('**/api/fixtures*', route => route.fulfill({
+			json: { checkoutPath: fixture.root, session: 'test', sourceTreeId: 'test-tree', explorerUrl: 'http://127.0.0.1:43111/___explorer', controls: [] },
+		}));
+		await page.reload();
+		const component = page.locator('[data-topic="component-example-control"]');
+		await component.locator('[data-design-example="actions"]').scrollIntoViewIfNeeded();
+		await expect(component.locator('[data-design-example="actions"] .control-stage')).toHaveAttribute('data-preview-state', 'unavailable');
+		await expect(component.locator('[data-design-example="actions"] [role="alert"]')).toContainText('No fixture variants were found');
+		await page.unroute('**/api/fixtures*');
+		await page.route('**/api/fixtures*', route => route.fulfill({ json: { availability: 'source-only', reason: 'Live fixtures are unavailable in this checkout.' } }));
+		await page.reload();
+		await component.locator('[data-design-example="actions"]').scrollIntoViewIfNeeded();
+		await expect(component.locator('[data-design-example="actions"] .control-stage')).toHaveAttribute('data-preview-state', 'source-only');
+		await expect(component.locator('[data-design-example="actions"]')).toContainText('Live fixtures are unavailable in this checkout.');
+		fixture.write(componentFile,
+			`---\ntitle: Example control\nkind: component\n${componentBindings}---\n# Example control\n\n## Overview\n\nOverview.\n\n## Usage\n\n${marker}\n\n${marker}\n\n## Preview\n\nPreview.\n\n## Accessibility\n\nAccessible usage.\n\n<!-- design-example: details -->\n`);
+		await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+		await expect(component.locator('#problem')).toContainText('Each example needs one visible design-example marker');
+		assert.deepEqual(errors, []);
+	} finally {
+		await browser?.close();
+		await panel.close();
+	}
+});
+
 test('repository references are collapsed contributor resources after the article and further reading', { timeout: 60000 }, async t => {
 	const fixture = createDocumentCheckout(t);
 	const references = [
@@ -291,7 +366,7 @@ test('authored chapter order follows the owning specification, renders complete 
 	const source = '.github/skills/design-system/foundations/typography.design.md';
 	const original = readFileSync(path.join(root, source), 'utf8');
 	const emphasisStart = original.indexOf('<a id="typography-emphasis"></a>');
-	const emphasisEnd = original.indexOf('## Hierarchy in practice');
+	const emphasisEnd = original.indexOf('<a id="typography-metrics"></a>');
 	const compositionStart = original.indexOf('<a id="typography-composition"></a>');
 	assert.ok(compositionStart >= 0 && compositionStart < emphasisStart && emphasisStart < emphasisEnd, 'Typography binds composition before emphasis');
 	const emphasis = original.slice(emphasisStart, emphasisEnd).replace('## Weight and emphasis',

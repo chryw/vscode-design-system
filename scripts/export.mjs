@@ -37,8 +37,8 @@ const safeJSON = value => JSON.stringify(value).replaceAll('<', '\\u003c');
 const script = value => `<script>${value.replaceAll('</script', '<\\/script')}</script>`;
 const store = new TopicStore(root);
 const repository = readRepository(root);
-const { catalog, controls, motionControls } = repository;
-const fixtureControls = [...controls.filter(item => !item.hidden || item.id === 'icon-label'), ...motionControls];
+const { catalog, controls, motionControls, exampleControls } = repository;
+const fixtureControls = [...controls.filter(item => !item.hidden || item.id === 'icon-label'), ...motionControls, ...exampleControls];
 let browser;
 try {
 	const selected = catalog.filter(item => !item.hidden);

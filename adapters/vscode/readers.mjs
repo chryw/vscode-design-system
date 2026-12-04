@@ -10,6 +10,7 @@ import { readProvenance } from './provenance.mjs';
 import { contained, workspaceRoot } from '../../runtime/paths.mjs';
 import { documentView } from '../../model/documents.mjs';
 import { createTopicResources } from './topic-resources.mjs';
+import { exampleControls } from '../../model/components.mjs';
 
 function isCheckoutRoot(root) {
 	return existsSync(path.join(root, 'src/vs/base/common/lifecycle.ts'))
@@ -80,6 +81,8 @@ export async function readTopic(store, id, settings) {
 		codiconFontAvailable: existsSync(path.join(workspaceRoot, 'node_modules/@vscode/codicons/dist/codicon.ttf')),
 	};
 	const authored = projection.mode === 'authored';
+	const specification = authored && projection.designSpecs.find(spec => spec.id === (section === 'components' ? entry.controlId : section));
+	data.examples = specification ? exampleControls(specification) : [];
 	const generic = authored && entry.rendererKind === 'guidance' && !projection.designSpecs.find(spec => spec.id === section)?.presentation;
 	data.genericGuidance = generic;
 	if (projection.mode !== 'basic' && (!authored || section !== 'components')) {

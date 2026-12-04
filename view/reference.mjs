@@ -9,6 +9,7 @@ import {getTopic,topicId} from './topics/catalog.mjs';
 import { pageJumps, topicPresentation } from './navigation-model.mjs';
 import { createTopicLoader } from './topic-lifecycle.mjs';
 import { documentMarkup, renderSourceSections } from './documents.mjs';
+import { renderFixturePreview } from './components.mjs';
 
 function composeChapter(stage, system, resolveResource) {
 	if (!system.page?.source) { return; }
@@ -144,6 +145,23 @@ export function mountReference(root, props, host) {
 			if (system.sourceSections?.length) {
 				stage.classList.add('article-flow');
 				renderSourceSections(stage, system.sourceSections, host.documentResource, guidanceBefore);
+			}
+			const markers = props.section === 'documentation' ? [] : [...stage.querySelectorAll('[data-design-example]')];
+			const examples = system.examples ?? [];
+			if (markers.length !== examples.length || new Set(markers.map(marker => marker.dataset.designExample)).size !== markers.length
+				|| markers.some(marker => !examples.some(example => example.exampleId === marker.dataset.designExample))) {
+				throw new Error('Each example needs one visible design-example marker in the chapter body');
+			}
+			for (const marker of markers) {
+				const example = examples.find(item => item.exampleId === marker.dataset.designExample);
+				const fixtureId = previewState.get(example.id) ?? '';
+				void renderFixturePreview(marker, example, fixtureId, signal, patch => previewState.set(example.id, patch.fixtureId),
+					{ id: `design-example-${topicId(props)}-${example.exampleId}`, heading: false, lazy: true }).catch(error => {
+						if (!signal.aborted) {
+							marker.replaceChildren(node('p', `Couldn't render preview: ${error.message}`));
+							marker.firstElementChild.setAttribute('role', 'alert');
+						}
+					});
 			}
 			const labels = new Map(pageJumps(props, system.page).map(({ anchor, label }) => [anchor, label]));
 			const sections = [...stage.querySelectorAll('h2')].filter(heading =>

@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 /* eslint-disable local/code-no-new-javascript-files -- Shared no-build repository projection contract. */
 import { createCatalog, validateBook } from './catalog.mjs';
-import { createControls, createSpecControls, specTopicId } from './components.mjs';
+import { createControls, createSpecControls, exampleControls, specTopicId } from './components.mjs';
 
 export function createRepository(input) {
 	if (input?.format !== 'vscode-design-repository' || input.version !== 1
@@ -18,6 +18,7 @@ export function createRepository(input) {
 	const { controls, aliases } = input.mode === 'authored'
 		? createSpecControls(input.designSpecs ?? [])
 		: createControls(input.curation, input.toolkit.specifications, input.designSpecs ?? []);
+	const exampleSpecs = new Set((input.designSpecs ?? []).filter(spec => Object.keys(spec.examples ?? {}).length).map(spec => spec.id));
 	validateBook(input.book);
 	if (input.book.components !== undefined) {
 		const { components, ...book } = input.book;
@@ -26,7 +27,8 @@ export function createRepository(input) {
 		}
 		const topics = controls.map(control => ({
 			id: `component-${control.id}`, title: control.name, group: 'Components', section: 'components', controlId: control.id,
-			aliases: [control.id, ...(control.aliases ?? [])], compare: true, fixture: Boolean(control.groups.length),
+			aliases: [control.id, ...(control.aliases ?? [])], compare: true,
+			fixture: Boolean(control.groups.length || exampleSpecs.has(control.id)),
 			content: control.content, hidden: control.hidden, renderer: 'components',
 			page: input.mode === 'authored' ? control.specPath : components.page,
 			kind: 'component', isDraft: control.isDraft ?? control.status === 'draft',
@@ -43,6 +45,7 @@ export function createRepository(input) {
 	return {
 		...createCatalog(input.book, aliases), projection: input, controls, componentAliases: aliases,
 		motionControls: input.bindings.motion, spacingControl: input.bindings.spacing,
+		exampleControls: (input.designSpecs ?? []).flatMap(exampleControls),
 		toolkitFile: input.toolkit.file, toolkitSpecifications: input.toolkit.specifications,
 		tokenDomains: input.tokens.domains, corePaletteThemes: input.tokens.palettes,
 		primitiveReference: input.references.components, foundationReference: input.references.foundations,

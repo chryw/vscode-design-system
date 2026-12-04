@@ -14,8 +14,86 @@ const requiredSections = {
 	layout: ['hierarchy', 'responsive'], elevation: ['tiers', 'anatomy', 'scenarios', 'shadows', 'guidance', 'role'],
 	theming: ['guidance', 'comparison'], colors: ['usage', 'surfaces', 'accent', 'feedback', 'states', 'palette'],
 };
+// Front-matter `specimens` fields each chapter reads. `true` accepts the value as authored; an object or a one-item
+// array checks nested keys, so a field no renderer reads fails instead of silently accumulating. Explicit copy fields
+// (for example Typography `sampleText` or Elevation `scenarios`) remain readable for specifications that predate
+// Markdown-derived copy.
+const field = true;
+const spacingRule = { selector: field, properties: field, file: field };
+const specimenFields = {
+	colors: { previews: { surfaces: field, accent: field, feedback: field, states: field }, roles: field, statusRoles: field },
+	elevation: {
+		construction: { labels: field, tokens: field, caption: field, parts: field },
+		hosting: { labels: field, caption: field }, scenarios: field, shadowRoles: field,
+	},
+	spacing: {
+		preview: { control: field, summary: field }, relationships: field, ownership: field,
+		spacing: {
+			patternsFile: field, responsiveFile: field, responsive: [spacingRule],
+			// `heading` and `context` are the pre-anchor pattern fields; only `heading` is still read as a fallback.
+			patterns: [{ id: field, rules: [spacingRule], heading: field, context: field }],
+		},
+	},
+	typography: { composition: field, sampleText: field, baseline: field },
+	shape: { contexts: [{ kind: field, label: field, token: field }] },
+	theming: { specimen: field },
+};
+const specimenPresentations = {
+	colors: 'foundations', elevation: 'foundations', spacing: 'foundations', shape: 'foundations',
+	typography: 'typography', theming: 'theming',
+};
+// Motion spreads its specimens into the page descriptor; its reader validates nested shapes and limits section copy to
+// `description`.
+const motionSpecimenFields = Object.fromEntries(['textSource', 'sources', 'bindings', 'examples', 'intro', 'durationIntro',
+	'durationNote', 'durations', 'curveNote', 'easings', 'analyses', 'properties', 'responses', 'recipes'].map(key => [key, field]));
+const sectionCopyFields = { label: field, title: field, description: field };
+const paragraphSections = {
+	colors: ['usage', 'accent', 'feedback', 'states'],
+	elevation: requiredSections.elevation,
+	spacing: ['ownership', 'responsive', 'ramp'],
+	typography: ['families'],
+};
+
+function checkFields(value, fields, path, file) {
+	if (fields === field || value === undefined) { return; }
+	if (Array.isArray(fields)) {
+		if (Array.isArray(value)) { value.forEach((item, index) => checkFields(item, fields[0], `${path}[${index}]`, file)); }
+		return;
+	}
+	if (!value || typeof value !== 'object' || Array.isArray(value)) { return; }
+	for (const [key, child] of Object.entries(value)) {
+		if (!Object.hasOwn(fields, key)) {
+			throw new Error(`${file}: ${path}.${key} is not read by the Design System Explorer; remove it or move its copy into a Markdown subsection`);
+		}
+		checkFields(child, fields[key], `${path}.${key}`, file);
+	}
+}
+
+function checkFrontMatter(spec) {
+	if (spec.id === 'motion' && spec.presentation === 'motion') {
+		checkFields(spec.specimens, motionSpecimenFields, 'specimens', spec.path);
+		return;
+	}
+	checkFields(spec.specimens, specimenPresentations[spec.id] === spec.presentation ? specimenFields[spec.id] ?? {} : {}, 'specimens', spec.path);
+	const patterns = spec.specimens?.spacing?.patterns;
+	for (const [index, pattern] of (Array.isArray(patterns) ? patterns : []).entries()) {
+		if (pattern?.context !== undefined && pattern.heading === undefined) {
+			throw new Error(`${spec.path}: specimens.spacing.patterns[${index}].context is not read by the Design System Explorer; remove it or move its copy into a Markdown subsection`);
+		}
+	}
+	// Without a presentation no section is bound, so section copy has no reader.
+	const keys = spec.presentation === undefined ? [] : requiredSections[spec.id] ?? [];
+	checkFields(spec.sectionCopy, Object.fromEntries(keys.map(key => [key, {
+		...sectionCopyFields,
+		...(paragraphSections[spec.id]?.includes(key) ? { paragraphs: field } : {}),
+	}])), 'sectionCopy', spec.path);
+}
+
 // Two-column specimen rows that a section's `###` subsections supply as `[heading, body]` when front matter omits them.
-const subsectionRows = { spacing: { relationships: 'grouping', ownership: 'ownership' }, colors: { statusRoles: 'feedback' } };
+const subsectionRows = {
+	spacing: { relationships: 'grouping', ownership: 'ownership' },
+	colors: { roles: 'usage', statusRoles: 'feedback' },
+};
 
 export function contentPath(file) {
 	if (typeof file !== 'string' || !/^(?:content|pages)\/[a-z0-9/-]+\.(?:json|md)$/.test(file)
@@ -59,7 +137,13 @@ export function currentSpecification(read, topic, repository) {
 	if (current.id !== spec.id || current.presentation !== spec.presentation) {
 		throw new Error(`${spec.path}: identity or presentation changed; reload the checkout`);
 	}
-	return { ...spec, specimens: current.specimens, sectionCopy: current.sectionCopy };
+	const entries = value => Object.entries(value ?? {}).sort(([a], [b]) => a.localeCompare(b));
+	if (JSON.stringify(entries(current.examples)) !== JSON.stringify(entries(spec.examples))) {
+		throw new Error(`${spec.path}: example bindings changed; reload the checkout`);
+	}
+	const result = { ...spec, specimens: current.specimens, sectionCopy: current.sectionCopy };
+	checkFrontMatter(result);
+	return result;
 }
 
 export function readSpecification(read, topic, repository) {
@@ -112,6 +196,12 @@ export function readSpecification(read, topic, repository) {
 			specimens[field] = outlines[key].children.map(child => [take(child).title, child.body]);
 		}
 	}
+	if (composed && topic === 'spacing') {
+		for (const child of outlines.patterns?.children ?? []) {
+			if (child.aliases.some(alias => /^spacing-pattern-[a-z0-9-]+$/.test(alias))) { take(child); }
+		}
+	}
+	if (composed && topic === 'typography') { deriveTypography(specimens, outlines, take); }
 	if (composed && topic === 'elevation') { deriveElevation(specimens, outlines, take); }
 	// A heading whose own body is empty and whose every subheading supplies specimen or section copy only holds that copy.
 	const holdsConsumedCopy = heading => {
@@ -186,6 +276,21 @@ function composeSection(outline, markdown, taken) {
 		paragraphs: at < 0 ? [] : kept(outline.children.slice(at + 1)),
 		...(at < 0 ? {} : { caption: outline.children[at].body }),
 	};
+}
+
+function deriveTypography(specimens, outlines, take) {
+	const sample = outlines.styles?.children.find(child => child.aliases.includes('typography-sample-text'));
+	if (specimens.sampleText === undefined && sample) { specimens.sampleText = take(sample).body; }
+	const baseline = outlines.metrics?.children.find(child => child.aliases.includes('typography-baseline'));
+	if (specimens.baseline === undefined && baseline) { specimens.baseline = take(baseline).body; }
+	const composition = specimens.composition;
+	if (!Array.isArray(composition) && Array.isArray(composition?.tokens) && outlines.composition) {
+		const examples = outlines.composition.children.filter(child => !child.caption);
+		if (composition.tokens.length !== examples.length) {
+			throw new Error('Typography composition needs one Markdown subsection per token');
+		}
+		specimens.composition = composition.tokens.map((token, index) => [token, take(examples[index]).body]);
+	}
 }
 
 /**

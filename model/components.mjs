@@ -29,6 +29,12 @@ export function specTopicId(id, specifications) {
 	return kind === 'foundation' || kind === 'pattern' ? id : `component-${id}`;
 }
 
+export function exampleControls(spec) {
+	return Object.entries(spec.examples ?? {}).map(([id, group]) => ({
+		id: `example/${spec.id}/${id}`, name: spec.title, groups: [group], docs: { summary: '' }, exampleId: id,
+	}));
+}
+
 export function createSpecControls(specifications) {
 	const specs = specifications.filter(spec => ['component', 'primitive', 'composite'].includes(spec.kind));
 	const controls = specs.map(spec => {

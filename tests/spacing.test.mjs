@@ -26,6 +26,13 @@ test('spacing patterns retain exact declarations, source locations, and lazy dep
 			{ id: 'inset', values: ['var(--vscode-spacing-size100) var(--vscode-spacing-size120)', 'var(--vscode-spacing-size160)'] },
 			{ id: 'sections', values: ['var(--vscode-spacing-size240)', '0 0 var(--vscode-spacing-size20)'] },
 		]);
+		assert.deepEqual(patterns.map(({ id, title, guidance }) => [id, title, guidance]), [
+			['association', 'Keep a label and its icon together', 'A small gap makes the icon read as part of the label, not a separate action group. If interactive, preserve its usable target.'],
+			['field', 'Keep a field close to its label', 'Use a smaller interval inside a field than between independent groups. Read the label and its content as one unit.'],
+			['siblings', 'Give sibling controls a steady rhythm', 'Equivalent controls use equal spacing. When the row wraps, choose row and column gaps deliberately rather than adding margins to each child.'],
+			['inset', 'Let the surface own its inset', 'Give repeated rows the same content edge. Separate the label block from the trailing control without adding space between every line of text.'],
+			['sections', 'Use a larger break for a new section', 'Keep a heading close to its description and give the next section more room. Space communicates grouping before another divider is needed.'],
+		]);
 		for (const rule of [...patterns.flatMap(pattern => pattern.rules), ...responsive]) {
 			assert.equal(read(rule.source.file).split('\n')[rule.source.line - 1], `${rule.selector} {`);
 			assert.ok(result.sources.includes(rule.source.file));
