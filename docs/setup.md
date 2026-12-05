@@ -49,9 +49,19 @@ New session canvases default to **This session**; readers outside a VS Code work
 
 To update the published plugin, run `copilot plugin update vscode-design-system@vscode-design-system`. If a session doesn't see the update, refresh its customizations or open a new session. The loaded provider should be `plugin:vscode-design-system:vscode-design-system`.
 
+### Verify the loaded viewer
+
+Use the existing canvas's `inspect_system` action. Its `viewer.version` and `viewer.path` identify the package loaded by that provider; `checkout` identifies the selected documentation source. Switching content versions changes the checkout, not the viewer package.
+
+Keep one discovery owner: either the native plugin or a deliberately selected legacy workspace installation, never both. A live marketplace reads its registered local directory; `plugin update` does not pull that directory's Git branch. Preserve local edits and check the manager's registered source before updating.
+
+If the manager reports the intended path but `inspect_system` reports an older one, refresh customizations through the owning chat's native plugin manager. Extension-only reload can retain the session's previously selected source. Verify the receipt again before claiming adoption; do not copy another installation, change the content checkout, or restart unrelated sessions to hide a stale binding.
+
 ### Move from a workspace installation to the plugin
 
 If you still have a legacy workspace installation, preserve local edits and disable `project:vscode-design-system` before enabling the plugin. If the legacy provider owns the panel in your chat, use **Close Canvas** before reopening it with the plugin.
+
+The transactional workspace installer updates only its managed files; it does not disable or replace a native plugin registration. Use it only for an intentional workspace-owned setup with the native plugin disabled. After any ownership change, use the owning chat's supported refresh and verify the expected provider and `viewer.path`, while retaining the existing panel and saved state where supported.
 
 ## Development
 

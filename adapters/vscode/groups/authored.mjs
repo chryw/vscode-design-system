@@ -6,16 +6,9 @@
 import { documentSection, isRepositoryPath, parseDocument, withoutPresentationData } from '../../../model/documents.mjs';
 import { parseSpecMetadata, readBook, readBookSource } from '../../../runtime/book.mjs';
 import { isDeepStrictEqual } from 'node:util';
-import { topicHeadings, topicPresentations } from '../topics.mjs';
+import { topicHeadings, topicPresentations, topicSectionKeys } from '../topics.mjs';
 
 export const bookRoot = '.github/skills/design-system/';
-const requiredSections = {
-	principles: ['practice'], typography: ['composition', 'emphasis', 'styles', 'metrics', 'families'],
-	spacing: ['grouping', 'ownership', 'patterns', 'product', 'responsive', 'ramp'],
-	shape: ['roles', 'scale'], size: ['glyphs', 'reference'], stroke: ['usage', 'reference'],
-	layout: ['hierarchy', 'responsive'], elevation: ['tiers', 'anatomy', 'scenarios', 'shadows', 'guidance', 'role'],
-	theming: ['guidance', 'comparison'], colors: ['usage', 'surfaces', 'accent', 'feedback', 'states', 'palette'],
-};
 // Front-matter `specimens` fields each chapter reads. `true` accepts the value as authored; an object or a one-item
 // array checks nested keys, so a field no renderer reads fails instead of silently accumulating. Explicit copy fields
 // (for example Typography `sampleText` or Elevation `scenarios`) remain readable for specifications that predate
@@ -51,7 +44,7 @@ const motionSpecimenFields = Object.fromEntries(['textSource', 'sources', 'bindi
 const sectionCopyFields = { label: field, title: field, description: field };
 const paragraphSections = {
 	colors: ['usage', 'accent', 'feedback', 'states'],
-	elevation: requiredSections.elevation,
+	elevation: Object.keys(topicHeadings('elevation').sections),
 	spacing: ['ownership', 'responsive', 'ramp'],
 	typography: ['families'],
 };
@@ -84,16 +77,11 @@ function checkFrontMatter(spec) {
 		}
 	}
 	// Without a presentation no section is bound, so section copy has no reader.
-	const keys = boundSectionKeys(spec);
+	const keys = topicSectionKeys(spec);
 	checkFields(spec.sectionCopy, Object.fromEntries(keys.map(key => [key, {
 		...sectionCopyFields,
 		...(paragraphSections[spec.id]?.includes(key) ? { paragraphs: field } : {}),
 	}])), 'sectionCopy', spec.path);
-}
-
-function boundSectionKeys(spec) {
-	return spec.presentation === undefined || spec.presentation === 'guidance' && spec.id !== 'principles'
-		? [] : requiredSections[spec.id] ?? [];
 }
 
 // Two-column specimen rows that a section's `###` subsections supply as `[heading, body]` when front matter omits them.
@@ -171,7 +159,7 @@ export function readSpecification(read, topic, repository) {
 	};
 	collectReferences(spec.specimens);
 	collectReferences(spec.sectionCopy);
-	const required = boundSectionKeys(spec);
+	const required = topicSectionKeys(spec);
 	const composed = required.length > 0;
 	// The Explorer topic configuration binds sections and captions by heading text; `<a id>` anchors remain a legacy binding.
 	const headings = topicHeadings(topic);
@@ -409,7 +397,7 @@ function validateChapter(authored, topic, hasGuidance) {
 	const rows = (value, columns) => Array.isArray(value) && value.length > 0
 		&& value.every(row => Array.isArray(row) && row.length === columns && row.every(text));
 	if (authored.id !== topic || authored.status !== 'book-authored' || typeof authored.intro !== 'string' || !authored.sections || Array.isArray(authored.sections)
-		|| typeof authored.sections !== 'object' || (requiredSections[topic] ?? []).some(id => !authored.sections[id])
+		|| typeof authored.sections !== 'object' || Object.keys(topicHeadings(topic).sections).some(id => !authored.sections[id])
 		|| Object.values(authored.sections).some(section => !section || !text(section.title) || !text(section.description)
 			|| !Array.isArray(section.paragraphs) || !section.paragraphs.every(text))
 		|| topic === 'typography' && (!text(authored.sampleText) || !text(authored.baseline) || !rows(authored.composition, 2))

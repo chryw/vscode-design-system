@@ -4,13 +4,18 @@
  *--------------------------------------------------------------------------------------------*/
 /* eslint-disable local/code-no-new-javascript-files -- Fixed no-build canvas modules execute directly in Node or the browser. */
 import { createCanvas, CanvasError, joinSession } from '@github/copilot-sdk/extension';
+import { readFileSync } from 'node:fs';
 import { createBookRuntime } from './runtime/lifecycle.mjs';
 import { listDocuments, listTopics, readDocument, readReference, searchReference } from './runtime/headless.mjs';
 import { bookTitle } from './runtime/book.mjs';
-import { workspaceRoot } from './runtime/paths.mjs';
+import { packageRoot, workspaceRoot } from './runtime/paths.mjs';
 import { viewProperties } from './model/view-state.mjs';
 
 const runtime = createBookRuntime(workspaceRoot);
+const viewer = Object.freeze({
+	version: JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version,
+	path: packageRoot,
+});
 const versionSchema = {
 	type: 'object', additionalProperties: false, required: ['kind'],
 	properties: {
@@ -90,9 +95,9 @@ await joinSession({
 					query: { type: 'string', minLength: 2, maxLength: 200 }, topics: inputSchema.properties.topics,
 					limit: { type: 'integer', minimum: 1, maximum: 50 },
 				} }, handler: guarded(({ instanceId, input }) => searchReference(runtime.rootFor(instanceId), input.query, input)) },
-			{ name: 'inspect_system', description: 'Compatibility receipt: current scope, URL and topic count, not the full source inventory.',
+			{ name: 'inspect_system', description: 'Compatibility receipt: loaded viewer version and package path, current checkout, scope, URL and topic count, not the full source inventory.',
 				handler: guarded(({ instanceId }) => {
-					const panel = runtime.required(instanceId); return { title: bookTitle, checkout: panel.root, scope: panel.state.scope, url: panel.url, topicCount: panel.store.repository.catalog.filter(item => !item.hidden).length, catalogPath: '/api/catalog' };
+					const panel = runtime.required(instanceId); return { title: bookTitle, viewer, checkout: panel.root, scope: panel.state.scope, url: panel.url, topicCount: panel.store.repository.catalog.filter(item => !item.hidden).length, catalogPath: '/api/catalog' };
 				}) },
 			{ name: 'refresh_topic', description: 'Reread the selected topic, preserving scope and view state.', inputSchema: topicSchema,
 				handler: guarded(({ instanceId, input }) => runtime.required(instanceId).refreshTopic(input.topic)) },

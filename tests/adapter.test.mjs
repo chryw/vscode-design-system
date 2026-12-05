@@ -4,20 +4,19 @@
  *--------------------------------------------------------------------------------------------*/
 /* eslint-disable local/code-no-new-javascript-files -- Fixed no-build canvas modules execute directly in Node or the browser. */
 import assert from 'node:assert/strict';
-import { workspaceRoot } from '../runtime/paths.mjs';
+import { packageRoot, workspaceRoot } from '../runtime/paths.mjs';
 import test from 'node:test';
 import { catalog } from './repository-helpers.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import * as vm from 'node:vm';
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { install } from '../scripts/install.mjs';
+import { createDocumentCheckout } from './document-helpers.mjs';
 
-test('exact SDK adapter opens idempotently, scopes, stops and reopens without a provider reload', { skip: !vm.SourceTextModule }, async t => {
-	const scratch = path.join(workspaceRoot, '.build');
-	mkdirSync(scratch, { recursive: true });
-	const home = mkdtempSync(path.join(scratch, 'design-adapter-state-'));
-	t.after(() => rmSync(home, { recursive: true, force: true }));
+async function loadCanvas(entry, home) {
 	const { SourceTextModule, SyntheticModule, createContext } = vm;
-	const entry = new URL('../extension.mjs', import.meta.url);
 	let declaration;
 	const context = createContext({ URL });
 	const sdk = new SyntheticModule(['createCanvas', 'CanvasError', 'joinSession'], function () {
@@ -42,6 +41,15 @@ test('exact SDK adapter opens idempotently, scopes, stops and reopens without a 
 		}, { context });
 	});
 	await module.evaluate();
+	return declaration;
+}
+
+test('exact SDK adapter opens idempotently, scopes, stops and reopens without a provider reload', { skip: !vm.SourceTextModule }, async t => {
+	const scratch = path.join(workspaceRoot, '.build');
+	mkdirSync(scratch, { recursive: true });
+	const home = mkdtempSync(path.join(scratch, 'design-adapter-state-'));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const declaration = await loadCanvas(new URL('../extension.mjs', import.meta.url), home);
 	assert.equal(declaration.id, 'vscode-design-system');
 	assert.equal(declaration.displayName, 'Visual Studio Code Design System');
 	assert.equal(declaration.inputSchema.additionalProperties, false);
@@ -52,6 +60,10 @@ test('exact SDK adapter opens idempotently, scopes, stops and reopens without a 
 		await declaration.onClose({ instanceId: 'invalid-start' });
 		await declaration.open({ instanceId: 'complete-system-default', input: {} });
 		const full = await declaration.actions.find(item => item.name === 'inspect_system').handler({ instanceId: 'complete-system-default' });
+		assert.deepEqual(JSON.parse(JSON.stringify(full.viewer)), {
+			version: JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
+			path: packageRoot,
+		});
 		assert.equal(full.scope.mode, 'all');
 		assert.equal(full.scope.active, 'principles');
 		assert.equal(full.scope.topics.length, catalog.filter(item => !item.hidden).length);
@@ -96,6 +108,7 @@ test('exact SDK adapter opens idempotently, scopes, stops and reopens without a 
 		assert.notEqual(new URL(restored.url).port, new URL(first.url).port);
 		const after = await action('inspect_system');
 		assert.deepEqual(JSON.parse(JSON.stringify(after.scope)), JSON.parse(JSON.stringify(before.scope)));
+		assert.deepEqual(JSON.parse(JSON.stringify(after.viewer)), JSON.parse(JSON.stringify(before.viewer)));
 		const documents = await action('list_documents', { query: 'Design-token usage in CSS', scope: 'instructions', limit: 1 });
 		const documentId = documents.results[0].id;
 		const read = await action('read_document', { id: documentId, anchor: 'choose-by-role', limit: 1000 });
@@ -111,6 +124,7 @@ test('exact SDK adapter opens idempotently, scopes, stops and reopens without a 
 			guidance: true, active: 'documentation', layout: 'single',
 			selected: '.github/instructions/design-tokens.instructions.md',
 		});
+
 		await action('stop_explorer');
 		const resumed = await declaration.open({ instanceId, input: {} });
 		assert.deepEqual(await (await fetch(new URL('/api/state', resumed.url))).json(), state);
@@ -118,4 +132,26 @@ test('exact SDK adapter opens idempotently, scopes, stops and reopens without a 
 		await declaration.onClose({ instanceId: 'complete-system-default' });
 		await declaration.onClose({ instanceId });
 	}
+});
+
+test('an installed canvas reports its loaded package independently of the selected content checkout', { skip: !vm.SourceTextModule }, async t => {
+	const fixture = createDocumentCheckout(t);
+	execFileSync('git', ['init', '-q'], { cwd: fixture.root });
+	const { installed, viewerVersion } = install(fixture.root);
+	const declaration = await loadCanvas(pathToFileURL(path.join(installed, 'extension.mjs')), path.join(fixture.root, 'private-home'));
+	const instanceId = 'installed-identity-test';
+	const inspect = () => declaration.actions.find(action => action.name === 'inspect_system').handler({ instanceId });
+	try {
+		await declaration.open({ instanceId, input: { root: workspaceRoot, topics: ['typography'] } });
+		const first = await inspect();
+		await declaration.actions.find(action => action.name === 'select_checkout').handler({ instanceId, input: { root: fixture.root } });
+		const second = await inspect();
+		assert.deepEqual(JSON.parse(JSON.stringify({
+			first: { viewer: first.viewer, checkout: first.checkout },
+			second: { viewer: second.viewer, checkout: second.checkout },
+		})), {
+			first: { viewer: { version: viewerVersion, path: `${installed}${path.sep}` }, checkout: workspaceRoot },
+			second: { viewer: { version: viewerVersion, path: `${installed}${path.sep}` }, checkout: fixture.root },
+		});
+	} finally { await declaration.onClose({ instanceId }); }
 });

@@ -16,7 +16,7 @@
  * - `captions` names the `###` subsection whose text captions a section's illustration; the illustration renders there.
  * - `sectionCopy` supplies compact outline labels.
  */
-export const topicPresentations = {
+const foundations = {
 	principles: { order: 1, presentation: 'guidance', sections: { practice: 'Principles' } },
 	accessibility: { order: 2 },
 	content: { order: 3 },
@@ -155,9 +155,13 @@ export const topicPresentations = {
 	iconography: { order: 14, presentation: 'icons', tokenDomain: true },
 	illustration: { order: 15 },
 	motion: { order: 16 },
-	'designing-for-ai': { order: 1 },
-	modal: { order: 2 },
-	patterns: { order: 3 },
+};
+
+export const topicPresentations = {
+	...Object.fromEntries(Object.entries(foundations).map(([id, presentation]) => [id, { kind: 'foundation', ...presentation }])),
+	'designing-for-ai': { kind: 'pattern', order: 1 },
+	modal: { kind: 'pattern', order: 2 },
+	patterns: { kind: 'pattern', order: 3 },
 };
 
 const metadataFields = ['order', 'presentation', 'tokenDomain', 'specimens', 'sectionCopy'];
@@ -165,7 +169,7 @@ const metadataFields = ['order', 'presentation', 'tokenDomain', 'specimens', 'se
 /** Fills presentation fields a specification's front matter omits from its Explorer configuration. */
 export function withTopicPresentation(metadata, id) {
 	const topic = topicPresentations[id];
-	if (!topic) { return metadata; }
+	if (!topic || topic.kind !== metadata.kind) { return metadata; }
 	return { ...metadata, ...Object.fromEntries(metadataFields.filter(key => metadata[key] === undefined && topic[key] !== undefined
 		&& (!['specimens', 'sectionCopy'].includes(key) || metadata.presentation === undefined || metadata.presentation === topic.presentation))
 		.map(key => [key, structuredClone(topic[key])])) };
@@ -175,4 +179,10 @@ export function withTopicPresentation(metadata, id) {
 export function topicHeadings(id) {
 	const { sections = {}, captions = {}, headings = {} } = topicPresentations[id] ?? {};
 	return { sections, captions, ...headings };
+}
+
+/** Returns the section keys consumed by the selected chapter presentation. */
+export function topicSectionKeys(spec) {
+	return spec.presentation === undefined || spec.presentation === 'guidance' && spec.id !== 'principles'
+		? [] : Object.keys(topicHeadings(spec.id).sections);
 }

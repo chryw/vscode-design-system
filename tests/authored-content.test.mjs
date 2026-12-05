@@ -22,7 +22,7 @@ import { documentControl } from '../adapters/vscode/component-docs.mjs';
 import { createRepository } from '../model/repository.mjs';
 import { parseDocument } from '../model/documents.mjs';
 import { createDocumentCheckout } from './document-helpers.mjs';
-import { topicPresentations } from '../adapters/vscode/topics.mjs';
+import { topicPresentations, withTopicPresentation } from '../adapters/vscode/topics.mjs';
 import { createRequire } from 'node:module';
 
 const book = repository.projection.book;
@@ -39,6 +39,35 @@ const withFrontMatter = fields => text => text.replace(/^---\r?\n([\s\S]*?)\r?\n
 	(_, metadata) => `---\n${yaml.dump({ ...yaml.load(metadata), ...yaml.load(fields) })}---\n`);
 const presented = (topic, change) => { const value = structuredClone(topicPresentations[topic]); change(value); return value; };
 const withFiles = files => requested => Object.hasOwn(files, requested) ? JSON.stringify(files[requested]) : read(requested);
+
+test('presentation defaults belong to a specification kind, not a coincidentally matching filename', () => {
+	const file = 'src/vs/base/browser/ui/typography/typography.design.md';
+	const metadata = parseSpecMetadata('---\ntitle: Typography control\nkind: component\n---\n', file, 'component');
+	const pattern = { title: 'Spacing pattern', kind: 'pattern' };
+	assert.deepEqual({
+		component: [metadata.presentation, metadata.specimens, metadata.sectionCopy, metadata.order, metadata.tokenDomain],
+		pattern: withTopicPresentation(pattern, 'spacing'),
+	}, {
+		component: [undefined, undefined, undefined, undefined, undefined],
+		pattern,
+	});
+});
+
+test('visual bindings and their validation share one section contract', () => {
+	const key = 'additional';
+	topicPresentations.shape.sections[key] = 'Additional design decision';
+	try {
+		const file = repository.projection.designSpecs.find(spec => spec.id === 'shape').path;
+		assert.throws(() => specification(read, 'shape'), /missing section "additional"; expected ## Additional design decision/);
+		const chapter = specification(amend(file, text => `${text}\n## Additional design decision\n\nKeep the source explanation.\n`), 'shape');
+		assert.deepEqual({
+			body: chapter.authored.sections[key].description,
+			outline: chapter.page.sections.find(section => section.key === key)?.title,
+		}, { body: 'Keep the source explanation.', outline: 'Additional design decision' });
+	} finally {
+		delete topicPresentations.shape.sections[key];
+	}
+});
 
 test('every topic is derived from one owning specification and binds to its document', () => {
 	const specs = repository.projection.designSpecs;
