@@ -16,6 +16,7 @@ import path from 'node:path';
 import { vscodeAdapter } from '../adapters/vscode/readers.mjs';
 import { createDocumentCheckout } from './document-helpers.mjs';
 import { hasRichMotion } from './motion-helpers.mjs';
+import { parseDocument } from '../model/documents.mjs';
 
 const root = workspaceRoot;
 const widths = [320, 390, 500, 800, 1440];
@@ -31,7 +32,7 @@ test('shared examples render in guidance and component sections and report unava
 	const componentFile = 'src/vs/feature/example-control.design.md';
 	const componentBindings = 'examples:\n  actions: "baseUI/Buttons"\n  details: "baseUI/Buttons"\n';
 	fixture.write(componentFile,
-		`---\ntitle: Example control\nkind: component\n${componentBindings}---\n# Example control\n\n## Overview\n\nOverview.\n\n## Usage\n\nExplanation before.\n\n${marker}\n\nExplanation after.\n\n## Preview\n\nPreview.\n\n## Accessibility\n\nAccessible usage.\n\n<!-- design-example: details -->\n`);
+		`---\ntitle: Example control\nkind: component\n${componentBindings}---\n# Example control\n\n## Overview\n\nOverview.\n\n## Usage\n\nExplanation before.\n\n${marker}\n\nExplanation after.\n\n## Preview\n\nPreview.\n\n    <!-- design-example: details -->\n\n## Accessibility\n\nAccessible usage.\n\n<!-- design-example: details -->\n`);
 	const panel = await createExplorer(fixture.root, { scope: { operation: 'all', active: 'example-foundation' } });
 	let browser;
 	try {
@@ -67,6 +68,8 @@ test('shared examples render in guidance and component sections and report unava
 				const accessibility = article.locator('#component-accessibility [data-design-example="details"]');
 				await accessibility.scrollIntoViewIfNeeded();
 				await expect(accessibility.locator('.control-stage')).toHaveAttribute('data-preview-state', 'ready');
+				// Markers indented four or more spaces are Markdown code, not live examples.
+				await expect(article.locator('[data-design-example="details"]')).toHaveCount(1);
 			}
 		}
 		await page.unroute('**/api/fixtures*');
@@ -365,11 +368,13 @@ test('Markdown tables retain shared alignment and spacing outside the prose wrap
 test('authored chapter order follows the owning specification, renders complete Markdown, and preserves earlier anchors', { timeout: 60000 }, async () => {
 	const source = '.github/skills/design-system/foundations/typography.design.md';
 	const original = readFileSync(path.join(root, source), 'utf8');
-	const emphasisStart = original.indexOf('<a id="typography-emphasis"></a>');
-	const emphasisEnd = original.indexOf('<a id="typography-metrics"></a>');
-	const compositionStart = original.indexOf('<a id="typography-composition"></a>');
+	const document = parseDocument(original);
+	const bodyOffset = original.indexOf(document.markdown);
+	const emphasisStart = bodyOffset + document.headings.find(heading => heading.title === 'Weight and emphasis').startOffset;
+	const emphasisEnd = bodyOffset + document.headings.find(heading => heading.title === 'Reading metrics').startOffset;
+	const compositionStart = bodyOffset + document.headings.find(heading => heading.title === 'Hierarchy and reading rhythm').startOffset;
 	assert.ok(compositionStart >= 0 && compositionStart < emphasisStart && emphasisStart < emphasisEnd, 'Typography binds composition before emphasis');
-	const emphasis = original.slice(emphasisStart, emphasisEnd).replace('## Weight and emphasis',
+	const emphasis = `<a id="typography-weight-guidance"></a>\n${original.slice(emphasisStart, emphasisEnd)}`.replace('## Weight and emphasis',
 		'## Weight and emphasis\n\nAdditional **authored emphasis** with [owned typography](./typography.design.md).');
 	const reordered = original.slice(0, compositionStart) + emphasis + original.slice(compositionStart, emphasisStart) + original.slice(emphasisEnd);
 	mkdirSync(path.join(root, '.build'), { recursive: true });
@@ -390,19 +395,66 @@ test('authored chapter order follows the owning specification, renders complete 
 		await expect(article.locator('#typography-emphasis')).toBeFocused();
 		await expect(article.locator('#typography-emphasis strong')).toHaveText('authored emphasis');
 		await expect(article.getByRole('link', { name: 'owned typography', exact: true })).toHaveAttribute('href', /documentId=.*typography\.design\.md/);
+		await page.goto(`${panel.url}#weight-and-emphasis`);
+		await expect(article.locator('#typography-emphasis')).toBeFocused();
 		for (const width of [390, 1100]) {
 			await page.setViewportSize({ width, height: 900 });
 			assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 		}
-		writeFileSync(sourceFile, reordered.replace('<a id="typography-emphasis"></a>\n', ''));
+		writeFileSync(sourceFile, reordered.replace(/<a id="typography-(?:emphasis|weight-guidance)"><\/a>\r?\n/g, '')
+			.replace('## Weight and emphasis', '## Missing emphasis'));
 		await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-		await expect(article.locator('#problem')).toContainText('Invalid authored chapter: typography');
+		await expect(article.locator('#problem')).toContainText('missing section "emphasis"');
 		await expect(article.locator('#typography-emphasis strong')).toHaveText('authored emphasis');
 	} finally {
 		await browser.close();
 		await panel.close();
 		rmSync(scratch, { recursive: true, force: true });
 	}
+});
+
+test('unanchored guidance in a visual chapter stays readable and keyboard-navigable', { timeout: 60000 }, async () => {
+	const panel = await createExplorer(root, { scope: { operation: 'replace', topics: ['shape'], active: 'shape' } });
+	const browser = await chromium.launch({ headless: true });
+	try {
+		const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+		const errors = [];
+		page.on('pageerror', error => errors.push(error.message));
+		await page.goto(`${panel.url}#shape-preserve-component-owned-geometry`);
+		const article = page.locator('[data-topic="shape"]');
+		await expect(article.locator('.topic-content')).toHaveAttribute('data-topic-state', 'ready');
+		const section = article.locator('#shape-preserve-component-owned-geometry');
+		await expect(section).toBeFocused();
+		const source = readFileSync(path.join(root, '.github/skills/design-system/foundations/shape.design.md'), 'utf8');
+		await expect(section).toContainText(source.includes('Recompute genuinely dependent clips and offsets')
+			? 'Recompute genuinely dependent clips and offsets'
+			: 'Keep native-window radii, panel preferences, and generic control or overlay tiers separate.');
+		await expect(section.locator('h2')).toHaveAttribute('data-document-anchor', 'preserve-component-owned-geometry');
+		await expect(article.locator('#shape-build-and-review')).toContainText(source.includes('Preserve focus, high contrast, hit targets, and semantic customizations.')
+			? 'Preserve focus, high contrast, hit targets, and semantic customizations.'
+			: 'Nested paint and clipping preserve the intended visible perimeter.');
+		for (const theme of ['Dark 2026', 'Light 2026', 'High Contrast Dark', 'High Contrast Light']) {
+			panel.setView({ theme });
+			for (const width of [390, 1440]) {
+				await page.setViewportSize({ width, height: 900 });
+				await expect(article.locator('.topic-content')).toHaveAttribute('data-topic-state', 'ready');
+				const link = article.getByRole('navigation', { name: 'On this page' })
+					.getByRole('link', { name: 'Preserve component-owned geometry', exact: true });
+				await link.focus();
+				await page.keyboard.press('Enter');
+				await expect(section).toBeFocused();
+				assert.deepEqual(await section.evaluate(element => ({
+					readable: element.getBoundingClientRect().width > 250 && getComputedStyle(element).visibility === 'visible',
+					noOverflow: document.documentElement.scrollWidth <= innerWidth,
+					source: element.dataset.documentSource,
+				})), {
+					readable: true, noOverflow: true,
+					source: '.github/skills/design-system/foundations/shape.design.md',
+				}, `${theme}, ${width}px`);
+			}
+		}
+		assert.deepEqual(errors, []);
+	} finally { await browser.close(); await panel.close(); }
 });
 
 test('Illustration uses the shared book frame, source sections, and keyboard outline', { timeout: 30000 }, async () => {
@@ -422,7 +474,8 @@ test('Illustration uses the shared book frame, source sections, and keyboard out
 		const outline = article.getByRole('navigation', { name: 'On this page' });
 		await outline.getByRole('link', { name: 'Visual style', exact: true }).focus();
 		await page.keyboard.press('Enter');
-		await expect(article.locator('#illustration-style')).toBeFocused();
+		const destination = await outline.getByRole('link', { name: 'Visual style', exact: true }).getAttribute('href');
+		await expect(article.locator(destination)).toBeFocused();
 		await expect(article.getByRole('link', { name: 'Motion', exact: true })).toHaveAttribute('href', /documentId=\.github%2Fskills%2Fdesign-system%2Ffoundations%2Fmotion\.design\.md/);
 		for (const theme of ['Dark 2026', 'Light 2026', 'High Contrast Dark', 'High Contrast Light']) {
 			panel.setView({ theme });
@@ -710,12 +763,10 @@ test('chapters keep a readable hierarchy and a stable left edge at every article
 			if (id === 'typography') {
 				assert.equal(await article.locator('.typography-style-row').evaluateAll(rows => rows.every(row =>
 					row.firstElementChild.classList.contains('typography-style-meta'))), true);
-				assert.equal(await article.evaluate(article => [
-					['#typography-role-guidance', '#typography-styles .typography-style-list'],
-					['#typography-weight-guidance', '#typography-emphasis .typography-emphasis'],
-					['#typography-reading-guidance', '#typography-families'],
-				].every(([source, target]) => Boolean(article.querySelector(source)
-					.compareDocumentPosition(article.querySelector(target)) & Node.DOCUMENT_POSITION_FOLLOWING))), true);
+				assert.equal(await article.evaluate(article => ['styles', 'emphasis', 'families'].every(id => {
+					const section = article.querySelector(`#typography-${id}`);
+					return section.querySelector('.prose')?.textContent.trim().length > 0;
+				})), true, 'Typography source guidance stays with each visual section');
 			}
 			const links = article.locator('.article-outline a');
 			assert.equal(await links.evaluateAll(links => links.every((link, index) => {

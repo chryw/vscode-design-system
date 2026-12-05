@@ -5,6 +5,8 @@
 /* eslint-disable local/code-no-new-javascript-files -- Fixed no-build canvas modules execute directly in Node or the browser. */
 import { documentSection, isRepositoryPath, parseDocument, withoutPresentationData } from '../../../model/documents.mjs';
 import { parseSpecMetadata, readBook, readBookSource } from '../../../runtime/book.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { topicHeadings, topicPresentations } from '../topics.mjs';
 
 export const bookRoot = '.github/skills/design-system/';
 const requiredSections = {
@@ -82,11 +84,16 @@ function checkFrontMatter(spec) {
 		}
 	}
 	// Without a presentation no section is bound, so section copy has no reader.
-	const keys = spec.presentation === undefined ? [] : requiredSections[spec.id] ?? [];
+	const keys = boundSectionKeys(spec);
 	checkFields(spec.sectionCopy, Object.fromEntries(keys.map(key => [key, {
 		...sectionCopyFields,
 		...(paragraphSections[spec.id]?.includes(key) ? { paragraphs: field } : {}),
 	}])), 'sectionCopy', spec.path);
+}
+
+function boundSectionKeys(spec) {
+	return spec.presentation === undefined || spec.presentation === 'guidance' && spec.id !== 'principles'
+		? [] : requiredSections[spec.id] ?? [];
 }
 
 // Two-column specimen rows that a section's `###` subsections supply as `[heading, body]` when front matter omits them.
@@ -164,16 +171,23 @@ export function readSpecification(read, topic, repository) {
 	};
 	collectReferences(spec.specimens);
 	collectReferences(spec.sectionCopy);
-	const composed = spec.presentation !== undefined;
-	const required = composed ? requiredSections[topic] ?? [] : [];
+	const required = boundSectionKeys(spec);
+	const composed = required.length > 0;
+	// The Explorer topic configuration binds sections and captions by heading text; `<a id>` anchors remain a legacy binding.
+	const headings = topicHeadings(topic);
 	const bindings = document.headings.flatMap(heading => {
-		const key = required.find(key => heading.aliases.includes(`${topic}-${key}`));
+		const key = required.find(key => heading.id === `${topic}-${key}` || heading.aliases.includes(`${topic}-${key}`)
+			|| heading.level === 2 && headings.sections[key] === heading.title);
 		return key ? [{ key, heading, id: `${topic}-${key}` }] : [];
 	});
+	const missing = required.find(key => !bindings.some(binding => binding.key === key));
+	if (missing) {
+		throw new Error(`${spec.path}: missing section "${missing}"; expected ## ${headings.sections[missing] ?? `heading with anchor ${topic}-${missing}`}`);
+	}
 	const sectionEnd = heading => document.headings.slice(document.headings.indexOf(heading) + 1)
 		.find(item => item.level <= heading.level)?.startOffset ?? document.markdown.length;
-	// A bound section's direct subsections can supply specimen copy. `<a id="<topic>-<key>-caption">` marks the
-	// subsection that captions the section's illustration; the illustration renders at that position.
+	// A bound section's direct subsections can supply specimen copy. The configured caption subsection captions the
+	// section's illustration, which renders at that position.
 	const outlines = Object.fromEntries(bindings.map(({ key, heading }) => {
 		const end = sectionEnd(heading);
 		const children = document.headings.filter(item => item.offset > heading.offset && item.offset < end && item.level === heading.level + 1);
@@ -182,12 +196,19 @@ export function readSpecification(read, topic, repository) {
 			children: children.map((child, index) => {
 				const stop = children[index + 1]?.startOffset ?? end;
 				return {
-					heading: child, title: child.title, aliases: child.aliases, caption: child.aliases.includes(`${topic}-${key}-caption`),
+					heading: child, title: child.title, aliases: child.aliases, caption: child.aliases.includes(`${topic}-${key}-caption`) || headings.captions[key] === child.title,
 					body: document.markdown.slice(child.bodyOffset, stop).trim(), markdown: document.markdown.slice(child.offset, stop).trim(),
 				};
 			}),
 		}];
 	}));
+	// Legacy front matter supplies its own captions; configured captions are required only with configured specimens.
+	const configured = isDeepStrictEqual(spec.specimens, topicPresentations[topic]?.specimens);
+	for (const [key, title] of Object.entries(headings.captions)) {
+		if (configured && outlines[key] && !outlines[key].children.some(child => child.caption)) {
+			throw new Error(`${spec.path}: missing caption heading "### ${title}" under section "${key}"`);
+		}
+	}
 	const taken = new Set();
 	const take = child => { taken.add(child.heading); return child; };
 	for (const outline of Object.values(outlines)) { outline.children.filter(child => child.caption).forEach(take); }
@@ -197,12 +218,15 @@ export function readSpecification(read, topic, repository) {
 		}
 	}
 	if (composed && topic === 'spacing') {
+		const patternHeadings = new Set((spec.specimens?.spacing?.patterns ?? []).map(pattern => pattern?.heading));
+		// Legacy documents keep pattern copy in separate major headings.
+		patternHeadings.forEach(heading => consumed.add(heading));
 		for (const child of outlines.patterns?.children ?? []) {
-			if (child.aliases.some(alias => /^spacing-pattern-[a-z0-9-]+$/.test(alias))) { take(child); }
+			if (patternHeadings.has(child.title) || child.aliases.some(alias => /^spacing-pattern-[a-z0-9-]+$/.test(alias))) { take(child); }
 		}
 	}
-	if (composed && topic === 'typography') { deriveTypography(specimens, outlines, take); }
-	if (composed && topic === 'elevation') { deriveElevation(specimens, outlines, take); }
+	if (composed && topic === 'typography') { deriveTypography(specimens, outlines, take, headings); }
+	if (composed && topic === 'elevation') { deriveElevation(specimens, outlines, take, headings); }
 	// A heading whose own body is empty and whose every subheading supplies specimen or section copy only holds that copy.
 	const holdsConsumedCopy = heading => {
 		const index = document.headings.indexOf(heading);
@@ -215,10 +239,8 @@ export function readSpecification(read, topic, repository) {
 	const unbound = document.headings.filter(heading => !bindings.some(binding => binding.heading === heading
 		|| heading.offset > binding.heading.offset && heading.offset < sectionEnd(binding.heading))
 		&& heading.level > 1 && heading.title !== 'Introduction');
-	const explicit = unbound.filter(heading => heading.aliases.length);
-	const guidance = explicit.length && composed ? explicit
-		: unbound.filter(heading => heading.level === 2
-			&& (!composed || !consumed.has(heading.title) && !holdsConsumedCopy(heading)));
+	const guidance = unbound.filter(heading => heading.level === 2
+		&& (!composed || !consumed.has(heading.title) && !holdsConsumedCopy(heading)));
 	const sourceSections = guidance.map(heading => ({
 		...documentSection(document, { anchor: heading.id }),
 		sectionId: heading.aliases[0] ?? `${topic}-${heading.id}`,
@@ -237,7 +259,8 @@ export function readSpecification(read, topic, repository) {
 			}
 		}
 		labels[key] = label ?? copy.title ?? section.title;
-		return [key, { title: section.title, ...composeSection(outlines[key], section.markdown, taken), source: section.source, ...copy }];
+		return [key, { title: section.title, ...composeSection(outlines[key], section.markdown, taken),
+			source: { ...section.source, anchor: section.anchor }, ...copy }];
 	}));
 	const authored = {
 		...specimens,
@@ -278,10 +301,10 @@ function composeSection(outline, markdown, taken) {
 	};
 }
 
-function deriveTypography(specimens, outlines, take) {
-	const sample = outlines.styles?.children.find(child => child.aliases.includes('typography-sample-text'));
+function deriveTypography(specimens, outlines, take, headings) {
+	const sample = outlines.styles?.children.find(child => child.title === headings.sampleText || child.aliases.includes('typography-sample-text'));
 	if (specimens.sampleText === undefined && sample) { specimens.sampleText = take(sample).body; }
-	const baseline = outlines.metrics?.children.find(child => child.aliases.includes('typography-baseline'));
+	const baseline = outlines.metrics?.children.find(child => child.title === headings.baseline || child.aliases.includes('typography-baseline'));
 	if (specimens.baseline === undefined && baseline) { specimens.baseline = take(baseline).body; }
 	const composition = specimens.composition;
 	if (!Array.isArray(composition) && Array.isArray(composition?.tokens) && outlines.composition) {
@@ -295,9 +318,10 @@ function deriveTypography(specimens, outlines, take) {
 
 /**
  * Derives Elevation's diagram copy from its Markdown: construction cues pair in order with their token lists, each
- * scenario leads with its relationship summary, and `elevation-shadow-<id>` anchors select shadow-role notes.
+ * scenario leads with its relationship summary, and configured shadow headings (or legacy `elevation-shadow-<id>`
+ * anchors) select shadow-role notes.
  */
-function deriveElevation(specimens, outlines, take) {
+function deriveElevation(specimens, outlines, take, headings) {
 	const { anatomy, role, scenarios, shadows } = outlines;
 	const caption = outline => outline?.children.find(child => child.caption)?.body;
 	const construction = specimens.construction;
@@ -313,15 +337,20 @@ function deriveElevation(specimens, outlines, take) {
 	if (!specimens.scenarios && scenarios) {
 		specimens.scenarios = scenarios.children.filter(child => !child.caption).map(child => {
 			const [summary, ...rest] = take(child).body.split(/\n\s*\n/);
-			return { id: child.aliases[0]?.replace(/^elevation-/, '') ?? child.heading.id, title: child.title,
+			return { id: headings.scenarios?.[child.title] ?? child.aliases[0]?.replace(/^elevation-/, '') ?? child.heading.id, title: child.title,
 				caption: summary, description: rest.join('\n\n') };
 		});
 	}
 	if (!specimens.shadowRoles && shadows) {
-		specimens.shadowRoles = shadows.children.flatMap(child => {
-			const id = child.aliases.map(alias => alias.match(/^elevation-shadow-(?<id>[a-z0-9]+)$/)?.groups.id).find(Boolean);
+		specimens.shadowRoles = shadows.children.filter(child => !child.caption).flatMap(child => {
+			const id = headings.shadows?.[child.title]
+				?? child.aliases.map(alias => alias.match(/^elevation-shadow-(?<id>[a-z0-9]+)$/)?.groups.id).find(Boolean);
 			return id ? [{ id, description: take(child).body }] : [];
 		});
+		const unmatched = Object.entries(headings.shadows ?? {}).find(([, id]) => !specimens.shadowRoles.some(role => role.id === id));
+		if (unmatched && !shadows.children.some(child => child.aliases.some(alias => alias.startsWith('elevation-shadow-')))) {
+			throw new Error(`Missing Elevation shadow heading "### ${unmatched[0]}"`);
+		}
 	}
 }
 

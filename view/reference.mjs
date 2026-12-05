@@ -18,6 +18,7 @@ function composeChapter(stage, system, resolveResource) {
 		const copy = system.authored.sections[binding.key];
 		const matches = [...stage.querySelectorAll('h2')].filter(heading => heading.textContent === copy.title);
 		if (matches.length !== 1) { throw new Error(`Expected one rendered chapter section: ${binding.key}; found ${matches.length}`); }
+		if (copy.source?.anchor) { matches[0].dataset.documentAnchor = copy.source.anchor; }
 		const element = matches[0].closest('section');
 		if (!element || !stage.contains(element)) { throw new Error(`Missing rendered chapter section container: ${binding.key}`); }
 		return { binding, element };
@@ -106,6 +107,11 @@ export function mountReference(root, props, host) {
 		let target = props.section === 'documentation'
 			? root.querySelector(`#${CSS.escape(`document-${props.anchor}`)}`)
 			: content.querySelector(`#${CSS.escape(props.anchor)}`);
+		if (!target && props.section !== 'documentation') {
+			const heading = [...content.querySelectorAll('[data-document-anchor]')]
+				.find(heading => heading.dataset.documentAnchor === props.anchor);
+			target = heading?.closest('section') ?? heading;
+		}
 		if (target?.dataset.sectionAlias) { target = target.closest('section'); }
 		if (target) {
 			anchorShown = true;

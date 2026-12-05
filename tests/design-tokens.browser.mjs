@@ -35,7 +35,7 @@ test('token guidance leads into a page-scrolling reference with working domain d
 			for (const width of [320, 800, 1440]) {
 				await page.setViewportSize({ width, height: 500 });
 				assert.equal(await article.evaluate(root => {
-					const guidance = root.querySelector('#tokens-usage').getBoundingClientRect();
+					const guidance = root.querySelector('.source-guidance').getBoundingClientRect();
 					const search = root.querySelector('input[type="search"]').getBoundingClientRect();
 					const containers = root.querySelectorAll('.topic-content, .article-body, #tokens-reference, .token-list');
 					return guidance.bottom <= search.top && [...containers].every(element =>

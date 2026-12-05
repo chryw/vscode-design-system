@@ -112,21 +112,32 @@ checkoutChoice.addEventListener('change', () => {
 	if (checkoutChoice.value === 'shared') { checkoutPath.focus(); }
 }, { signal: lifetime.signal });
 let checkoutRefresh;
-function reloadCheckout() {
+let checkoutRefreshRequested = false;
+let checkoutRefreshTarget;
+function reloadCheckout(checkout) {
+	if (checkoutRefresh) {
+		checkoutRefreshRequested ||= checkout !== undefined && checkout !== checkoutRefreshTarget;
+		return checkoutRefresh;
+	}
+	checkoutRefreshTarget = checkout;
 	checkoutRefresh ??= (async () => {
-		const checkouts = await request('/api/checkouts', { signal: lifetime.signal });
-		const sameCheckout = selectedCheckout === checkouts.checkout;
-		if (!sameCheckout) {
-			for (const pane of panes.values()) { pane.reference.dispose(); pane.element.remove(); }
-			panes.clear();
-		}
-		setRepository(await request('/api/repository', { signal: lifetime.signal }));
-		catalog = (await request('/api/catalog', { signal: lifetime.signal })).topics;
-		reconcile(await request('/api/state', { signal: lifetime.signal }));
-		pageHistory.replace(urlFor(state.scope.active));
-		await updateCheckoutChoices(checkouts);
-		if (sameCheckout) { await refreshVisible(); }
-		document.querySelector('#shell-problem')?.remove();
+		do {
+			checkoutRefreshRequested = false;
+			const checkouts = await request('/api/checkouts', { signal: lifetime.signal });
+			checkoutRefreshTarget = checkouts.checkout;
+			const sameCheckout = selectedCheckout === checkouts.checkout;
+			if (!sameCheckout) {
+				for (const pane of panes.values()) { pane.reference.dispose(); pane.element.remove(); }
+				panes.clear();
+			}
+			setRepository(await request('/api/repository', { signal: lifetime.signal }));
+			catalog = (await request('/api/catalog', { signal: lifetime.signal })).topics;
+			reconcile(await request('/api/state', { signal: lifetime.signal }));
+			pageHistory.replace(urlFor(state.scope.active));
+			await updateCheckoutChoices(checkouts);
+			if (sameCheckout) { await refreshVisible(); }
+			document.querySelector('#shell-problem')?.remove();
+		} while (checkoutRefreshRequested);
 	})().finally(() => { checkoutRefresh = undefined; });
 	return checkoutRefresh;
 }
@@ -373,7 +384,7 @@ async function start() {
 	events = new EventSource('/api/events');
 	events.onmessage = event => {
 		const update = JSON.parse(event.data);
-		if (update.kind === 'checkout') { void reloadCheckout().catch(problem); return; }
+		if (update.kind === 'checkout') { void reloadCheckout(update.checkout).catch(problem); return; }
 		if (update.kind === 'scope' || update.kind === 'view') {
 			reconcile(update.state);
 			if (!pendingNavigations) { pageHistory.replace(urlFor(state.scope.active)); }

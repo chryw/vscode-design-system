@@ -13,14 +13,20 @@ import { catalog, controls, validateBook, createControls, readRepository, reposi
 import { contentText, sectionContent } from '../view/page-content.mjs';
 import { bookRoot, currentSpecification, markdownSection, readContent, readPage, readSpecification, resolveContent } from '../adapters/vscode/groups/authored.mjs';
 import { load as loadComponent } from '../adapters/vscode/groups/components.mjs';
+import { load as loadElevation } from '../adapters/vscode/groups/elevation.mjs';
+import { load as loadSpacing } from '../adapters/vscode/groups/spacing.mjs';
 import { vscodeAdapter } from '../adapters/vscode/readers.mjs';
 import { TopicStore } from '../runtime/store.mjs';
 import { parseSpecMetadata } from '../runtime/book.mjs';
 import { documentControl } from '../adapters/vscode/component-docs.mjs';
 import { createRepository } from '../model/repository.mjs';
+import { parseDocument } from '../model/documents.mjs';
 import { createDocumentCheckout } from './document-helpers.mjs';
+import { topicPresentations } from '../adapters/vscode/topics.mjs';
+import { createRequire } from 'node:module';
 
 const book = repository.projection.book;
+const yaml = createRequire(path.join(workspaceRoot, 'package.json'))('js-yaml');
 
 const root = workspaceRoot;
 const read = file => readFileSync(path.join(root, file), 'utf8');
@@ -28,6 +34,10 @@ const amend = (file, transform) => candidate => candidate === file ? transform(r
 const specification = (reader, topic) => readSpecification(reader, topic, repository);
 const frontMatter = text => text.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n/)[0];
 const legacyTopic = (topic, renderer) => ({ version: 1, topics: [{ section: topic, page: `content/topics/${topic}.json`, renderer }] });
+// Front matter overrides the Explorer topic configuration; JSON is valid YAML.
+const withFrontMatter = fields => text => text.replace(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/,
+	(_, metadata) => `---\n${yaml.dump({ ...yaml.load(metadata), ...yaml.load(fields) })}---\n`);
+const presented = (topic, change) => { const value = structuredClone(topicPresentations[topic]); change(value); return value; };
 const withFiles = files => requested => Object.hasOwn(files, requested) ? JSON.stringify(files[requested]) : read(requested);
 
 test('every topic is derived from one owning specification and binds to its document', () => {
@@ -50,8 +60,30 @@ test('every topic is derived from one owning specification and binds to its docu
 		assert.equal(entry.controlId ? entry.design : entry.page, spec.path, entry.id);
 	}
 	for (const spec of specs.filter(spec => !isComponent(spec) && spec.presentation !== 'motion')) {
-		const { page, authored } = specification(read, spec.id);
+		const { page, authored, sourceSections } = specification(read, spec.id);
 		assert.deepEqual([page.id, authored.id, typeof authored.intro], [spec.id, spec.id, 'string'], spec.id);
+		const destinations = [
+			...Object.values(authored.sections).map(section => section.source.anchor),
+			...sourceSections.map(section => section.anchor),
+		];
+		const document = parseDocument(read(spec.path));
+		for (const heading of document.headings.filter(heading => heading.level === 2 && heading.title !== 'Introduction')) {
+			if (destinations.includes(heading.id)) { continue; }
+			const body = markdownSection(read(spec.path), heading.title, spec.path);
+			if (spec.id === 'spacing' && spec.specimens?.spacing?.patterns.some(pattern => pattern.heading === heading.title)) {
+				const patterns = loadSpacing({ read, repository, source: file => ({ file }) }).spacing.patterns;
+				assert.equal(patterns.find(pattern => pattern.heading === heading.title).guidance, body);
+				continue;
+			}
+			const children = document.headings.filter(child => child.level === 3 && child.offset > heading.offset
+				&& child.offset < (document.headings.find(next => next.level <= 2 && next.offset > heading.offset)?.offset ?? Infinity));
+			const fragments = children.length
+				? [document.markdown.slice(heading.bodyOffset, children[0].startOffset).trim(),
+					...children.map(child => markdownSection(read(spec.path), child.title, spec.path))].filter(Boolean)
+				: [body];
+			assert.ok(fragments.every(fragment => JSON.stringify(authored).includes(JSON.stringify(fragment).slice(1, -1))),
+				`${spec.id}: ${heading.title} must have a rendered destination or supply specimen copy`);
+		}
 	}
 });
 
@@ -140,7 +172,7 @@ test('authored chapter definitions come from owning front matter without a hand-
 	const file = '.github/skills/design-system/foundations/typography.design.md';
 	assert.equal(existsSync(path.join(root, bookRoot, 'topics.json')), false);
 	assert.throws(() => specification(amend(file, () => '{broken'), 'typography'), /missing or oversized YAML front matter/);
-	assert.throws(() => specification(amend(file, text => text.replace('presentation: "typography"', 'presentation: "guidance"')), 'typography'),
+	assert.throws(() => specification(amend(file, withFrontMatter('presentation: "guidance"')), 'typography'),
 		/identity or presentation changed; reload the checkout/);
 });
 
@@ -167,9 +199,8 @@ test('example bindings are inventoried and changed bindings require checkout rel
 
 test('section copy labels the outline, retitles the heading, and consumed copy is not repeated as guidance', () => {
 	const file = '.github/skills/design-system/foundations/typography.design.md';
-	const label = '  emphasis:\n    label: "Emphasis"\n';
-	const withCopy = copy => amend(file, text => text.replace(label, copy)
-		.replace('<a id="typography-accessibility"></a>\n', '').replace('<a id="typography-review"></a>\n', ''));
+	const label = 'sectionCopy:\n  emphasis:\n    label: "Emphasis"';
+	const withCopy = copy => amend(file, withFrontMatter(copy));
 	const project = copy => {
 		const { page, authored, sourceSections } = specification(withCopy(copy), 'typography');
 		return {
@@ -180,9 +211,9 @@ test('section copy labels the outline, retitles the heading, and consumed copy i
 	};
 	assert.deepEqual([
 		project(label),
-		project(''),
-		project('  emphasis:\n    title: "Choose emphasis"\n'),
-		project('  emphasis:\n    label: "Emphasis"\n    description:\n      $text: "Accessibility"\n'),
+		project('sectionCopy: {}'),
+		project('sectionCopy:\n  emphasis:\n    title: "Choose emphasis"'),
+		project(`${label}\n    description:\n      $text: "Accessibility"`),
 	], [
 		{ outline: 'Emphasis', heading: 'Weight and emphasis', guidance: ['Accessibility', 'Build and review'] },
 		{ outline: 'Weight and emphasis', heading: 'Weight and emphasis', guidance: ['Accessibility', 'Build and review'] },
@@ -190,8 +221,38 @@ test('section copy labels the outline, retitles the heading, and consumed copy i
 		{ outline: 'Emphasis', heading: 'Weight and emphasis', guidance: ['Build and review'] },
 	]);
 	for (const field of ['label', 'title']) {
-		assert.throws(() => project(`  emphasis:\n    ${field}: " "\n`), new RegExp(`sectionCopy\\.emphasis\\.${field} must be non-empty text`));
+		assert.throws(() => project(`sectionCopy:\n  emphasis:\n    ${field}: " "`), new RegExp(`sectionCopy\\.emphasis\\.${field} must be non-empty text`));
 	}
+});
+
+test('visual sections bind generated heading IDs without redundant explicit anchors', () => {
+	const file = '.github/skills/design-system/foundations/size.design.md';
+	const project = text => specification(amend(file, () => text), 'size');
+	const text = read(file).replace('<a id="size-reference"></a>\n', '');
+	const chapter = project(text);
+	assert.deepEqual({
+		binding: chapter.page.sections.find(section => section.key === 'reference').id,
+		source: chapter.authored.sections.reference.source,
+		guidance: chapter.sourceSections.map(section => section.title),
+	}, {
+		binding: 'size-reference',
+		source: { file, line: text.split('\n').findIndex(line => line === '## Size reference') + 1, anchor: 'size-reference' },
+		guidance: ['Build and review'],
+	});
+	assert.throws(() => project(text.replace('## Size reference', '## Missing reference')), /missing section "reference"; expected ## Size reference/);
+});
+
+test('anchors do not opt other guidance out of a visual chapter or promote nested headings', () => {
+	const file = '.github/skills/design-system/foundations/shape.design.md';
+	const chapter = specification(amend(file, text => `${text}\n## New guidance\n\nA new decision.\n\n<a id="shape-detail"></a>\n### Detail\n\nKeep this explanation with its parent.\n`), 'shape');
+	assert.deepEqual(chapter.sourceSections.slice(-3).map(section => ({
+		title: section.title, anchor: section.anchor, id: section.sectionId,
+		body: section.markdown.includes('Keep this explanation with its parent.'),
+	})), [
+		{ title: 'Preserve component-owned geometry', anchor: 'preserve-component-owned-geometry', id: 'shape-preserve-component-owned-geometry', body: false },
+		{ title: 'Build and review', anchor: 'build-and-review', id: 'shape-build-and-review', body: false },
+		{ title: 'New guidance', anchor: 'new-guidance', id: 'shape-new-guidance', body: true },
+	]);
 });
 
 test('guidance-only chapters project authored sections and saved source edits without viewer copy', () => {
@@ -209,9 +270,9 @@ test('guidance-only chapters project authored sections and saved source edits wi
 		sections: [
 			['illustration-usage', 'Usage', file],
 			['illustration-principles', 'Principles', file],
-			['illustration-style', 'Visual style', file],
+			[parseDocument(read(file)).headings.find(heading => heading.title === 'Visual style').aliases[0] ?? 'illustration-visual-style', 'Visual style', file],
 			['illustration-accessibility', 'Accessibility', file],
-			['illustration-review', 'Build and review', file],
+			[parseDocument(read(file)).headings.find(heading => heading.title === 'Build and review').aliases[0] ?? 'illustration-build-and-review', 'Build and review', file],
 		],
 		edited: true,
 	});
@@ -295,19 +356,28 @@ test('elevation guidance and scenario captions come from the owning document and
 		shadowRoles: ['sm', 'md', 'lg', 'xl'],
 		parts: ['Fill and foreground', 'Boundary and shape', 'Shadow and receiving surface'],
 	});
-	for (const [from, to, error] of [
-		['<a id="elevation-anatomy-caption"></a>\n', '', /Invalid authored chapter: elevation/],
-		['<a id="elevation-role-caption"></a>\n', '', /Invalid authored chapter: elevation/],
-		['  hosting:', '  hostingX:', /specimens\.hostingX is not read/],
-		['    tokens:\n', '    tokenList:\n', /specimens\.construction\.tokenList is not read/],
+	const specimens = change => `specimens: ${JSON.stringify(presented('elevation', change).specimens)}`;
+	for (const [transform, error] of [
+		[text => text.replace('### Surface construction study', '### Renamed study'), /missing caption heading "### Surface construction study"|Expected one section "Surface construction study".*found 0/],
+		[text => text.replace('### Overlay hosting study', '### Renamed study'), /missing caption heading "### Overlay hosting study"|Expected one section "Overlay hosting study".*found 0/],
+		[text => text.replace('### Shadow comparison study', '### Renamed study'), /missing caption heading "### Shadow comparison study"|Expected one section "Shadow comparison study".*found 0/],
+		[text => text.replace('### Small shadow', '### Small shadows'), /Missing Elevation shadow heading "### Small shadow"|Expected one section "Small shadow".*found 0/],
+		[text => text.replace(/<a id="elevation-scenarios"><\/a>\r?\n/, '').replace('## Apply elevation to real tasks', '## Renamed tasks'), /missing section "scenarios"; expected ## Apply elevation to real tasks/],
+		[withFrontMatter(specimens(value => { value.specimens.hostingX = value.specimens.hosting; delete value.specimens.hosting; })), /specimens\.hostingX is not read/],
+		[withFrontMatter(specimens(value => { value.specimens.construction.tokenList = value.specimens.construction.tokens; delete value.specimens.construction.tokens; })), /specimens\.construction\.tokenList is not read/],
 	]) {
-		assert.ok(read(file).includes(from), from);
-		assert.throws(() => specification(amend(file, text => text.replace(from, to)), 'elevation'), error, from);
+		assert.throws(() => specification(amend(file, transform), 'elevation'), error);
 	}
+	const crlf = loadElevation({ read: amend(file, text => text.replace(/\r?\n/g, '\r\n')), source: (source, offset) => ({ source, offset }), root });
+	const tiers = parseDocument(read(file)).headings.find(heading => heading.aliases.includes('elevation-tiers')
+		|| heading.title === topicPresentations.elevation.sections.tiers);
+	assert.ok(crlf.elevation.tiers.text.startsWith(`## ${tiers.title}\r\n`));
 });
 
 test('specimen rows come from subsections that stay with their section rather than becoming guidance', () => {
 	const file = '.github/skills/design-system/foundations/spacing.design.md';
+	const legacySpacing = repository.projection.designSpecs.find(spec => spec.id === 'spacing').specimens?.ownership;
+	const legacyColors = repository.projection.designSpecs.find(spec => spec.id === 'colors').specimens;
 	const spacing = specification(amend(file, text => text.replace('### Gap between siblings', '<a id="spacing-gap"></a>\n### Gap between siblings')), 'spacing');
 	const colors = specification(amend('.github/skills/design-system/foundations/colors.design.md', text => text.replace('### Warning', '### Caution')), 'colors');
 	const colorRoles = specification(amend('.github/skills/design-system/foundations/colors.design.md',
@@ -319,11 +389,11 @@ test('specimen rows come from subsections that stay with their section rather th
 		roles: colorRoles.authored.roles.map(([title]) => title),
 		statusRoles: colors.authored.statusRoles.map(([title]) => title),
 	}, {
-		ownership: ['Padding inside a surface', 'Gap between siblings', 'Margin outside an element'],
+		ownership: legacySpacing?.map(([title]) => title) ?? ['Padding inside a surface', 'Gap between siblings', 'Margin outside an element'],
 		ownershipDescription: false,
 		guidance: ['Build and review'],
-		roles: ['Text and symbols', 'Surfaces', 'Boundaries'],
-		statusRoles: ['Error', 'Caution', 'Information', 'Success'],
+		roles: legacyColors?.roles?.map(([title]) => title) ?? ['Text and symbols', 'Surfaces', 'Boundaries'],
+		statusRoles: legacyColors?.statusRoles?.map(([title]) => title) ?? ['Error', 'Caution', 'Information', 'Success'],
 	});
 });
 
@@ -331,14 +401,15 @@ test('front matter that no chapter reads fails instead of accumulating', () => {
 	const shape = '.github/skills/design-system/foundations/shape.design.md';
 	const spacing = '.github/skills/design-system/foundations/spacing.design.md';
 	const [illustration, content, motion] = ['illustration', 'content', 'motion'].map(id => `.github/skills/design-system/foundations/${id}.design.md`);
-	const unpresented = yaml => text => text.replace('kind: "foundation"\n', `kind: "foundation"\n${yaml}\n`);
+	const unpresented = withFrontMatter;
+	const override = (topic, key, change) => withFrontMatter(`${key}: ${JSON.stringify(presented(topic, change)[key])}`);
 	const errors = [
-		['shape', amend(shape, text => text.replace('specimens:\n', 'specimens:\n  caption: "Unused"\n'))],
-		['shape', amend(shape, text => text.replace('      token: "cornerRadius.small"', '      token: "cornerRadius.small"\n      note: "Unused"'))],
-		['spacing', amend(spacing, text => text.replace('sectionCopy:\n', 'sectionCopy:\n  unbound:\n    label: "Unused"\n'))],
-		['spacing', amend(spacing, text => text.replace('    label: "Relationships"', '    label: "Relationships"\n    summary: "Unused"'))],
-		['spacing', amend(spacing, text => text.replace('    label: "Relationships"', '    label: "Relationships"\n    paragraphs: ["Unused"]'))],
-		['spacing', amend(spacing, text => text.replace('      - id: "association"', '      - id: "association"\n        context: "Unused"'))],
+		['shape', amend(shape, override('shape', 'specimens', value => { value.specimens.caption = 'Unused'; }))],
+		['shape', amend(shape, override('shape', 'specimens', value => { value.specimens.contexts[0].note = 'Unused'; }))],
+		['spacing', amend(spacing, override('spacing', 'sectionCopy', value => { value.sectionCopy.unbound = { label: 'Unused' }; }))],
+		['spacing', amend(spacing, override('spacing', 'sectionCopy', value => { value.sectionCopy.grouping.summary = 'Unused'; }))],
+		['spacing', amend(spacing, override('spacing', 'sectionCopy', value => { value.sectionCopy.grouping.paragraphs = ['Unused']; }))],
+		['spacing', amend(spacing, override('spacing', 'specimens', value => { value.specimens.spacing.patterns[0].context = 'Unused'; delete value.specimens.spacing.patterns[0].heading; }))],
 		// A generic chapter reads its source sections, not legacy renderer selections.
 		['illustration', amend(illustration, unpresented('specimens:\n  headingOrder: ["Unused"]'))],
 		['content', amend(content, unpresented('sectionCopy:\n  usage:\n    label: "Unused"'))],
@@ -356,8 +427,9 @@ test('front matter that no chapter reads fails instead of accumulating', () => {
 		'sectionCopy.grouping.paragraphs', 'specimens.spacing.patterns[0].context',
 		'specimens.headingOrder', 'sectionCopy.usage', 'specimens.headingOrder', undefined, 'specimens.caption',
 	]);
-	const unpresentedShape = amend(shape, text => text.replace('presentation: "foundations"\n', ''));
-	const shapeRepository = { projection: { designSpecs: [{ ...repository.projection.designSpecs.find(spec => spec.id === 'shape'), presentation: undefined }] } };
+	// Explicit legacy specimens still fail when an overridden presentation does not read them.
+	const unpresentedShape = amend(shape, withFrontMatter(`presentation: "guidance"\nspecimens: ${JSON.stringify(topicPresentations.shape.specimens)}`));
+	const shapeRepository = { projection: { designSpecs: [{ ...repository.projection.designSpecs.find(spec => spec.id === 'shape'), presentation: 'guidance' }] } };
 	assert.throws(() => currentSpecification(unpresentedShape, 'shape', shapeRepository), /specimens\.contexts is not read/);
 });
 
@@ -422,8 +494,9 @@ test('a saved authored edit invalidates only its dependent topic and refresh rer
 			intro: 'This saved edit changes the introduction.',
 			refreshed: 'This saved edit changes the introduction.',
 		});
-		writeFileSync(scratch, original.replace('<a id="typography-composition"></a>\n', ''));
-		await assert.rejects(store.read('typography', { theme: 'Dark 2026' }), /Invalid authored chapter: typography/);
+		writeFileSync(scratch, original.replace(/<a id="typography-composition"><\/a>\r?\n/, '')
+			.replace('## Hierarchy and reading rhythm', '## Renamed rhythm'));
+		await assert.rejects(store.read('typography', { theme: 'Dark 2026' }), /missing section "composition"; expected ## Hierarchy and reading rhythm/);
 	} finally {
 		store.close();
 		rmSync(scratch, { force: true });
@@ -557,12 +630,12 @@ test('invalid manifests, content shapes, and source bindings fail instead of bec
 		assert.throws(() => validateBook(value), /Invalid/);
 	}
 	const file = '.github/skills/design-system/foundations/typography.design.md';
-	for (const [from, to, expected] of [
-		['      - "fontSize.label3"\n', '', /Typography composition needs one Markdown subsection per token/],
-		['    tokens:\n', '    tokensX:\n', /Invalid authored chapter: typography/],
+	const composition = change => withFrontMatter(`specimens: ${JSON.stringify(presented('typography', value => change(value.specimens.composition)).specimens)}`);
+	for (const [transform, expected] of [
+		[composition(value => { value.tokens.pop(); }), /Typography composition needs one Markdown subsection per token/],
+		[composition(value => { value.tokensX = value.tokens; delete value.tokens; }), /Invalid authored chapter: typography/],
 	]) {
-		assert.ok(read(file).includes(from), from);
-		assert.throws(() => specification(amend(file, text => text.replace(from, to)), 'typography'), expected, to);
+		assert.throws(() => specification(amend(file, transform), 'typography'), expected);
 	}
 	assert.throws(() => readContent(() => '{"version":2}', 'content/legacy.json'), /Invalid book content version/);
 	assert.throws(() => createControls({ version: 1, productControls: [{ id: 'probe', name: 'Probe', groups: [42] }], families: [], additions: [] }),

@@ -83,7 +83,7 @@ export async function readTopic(store, id, settings) {
 	const authored = projection.mode === 'authored';
 	const specification = authored && projection.designSpecs.find(spec => spec.id === (section === 'components' ? entry.controlId : section));
 	data.examples = specification ? exampleControls(specification) : [];
-	const generic = authored && entry.rendererKind === 'guidance' && !projection.designSpecs.find(spec => spec.id === section)?.presentation;
+	const generic = authored && entry.rendererKind === 'guidance' && section !== 'principles';
 	data.genericGuidance = generic;
 	if (projection.mode !== 'basic' && (!authored || section !== 'components')) {
 		Object.assign(data, await use('guidance', [section]));

@@ -10,6 +10,7 @@ import { validateBook as validateCatalogBook } from '../model/catalog.mjs';
 import { contained, workspaceRoot } from './paths.mjs';
 import { authoredDocumentSources, basicBook } from '../adapters/vscode/basic-book.mjs';
 import { componentMetadata, specTopicId } from '../model/components.mjs';
+import { withTopicPresentation } from '../adapters/vscode/topics.mjs';
 
 export const bookTitle = 'Visual Studio Code Design System';
 export const bookId = 'vscode-design-system';
@@ -38,8 +39,9 @@ export function parseSpecMetadata(text, file, expectedKind) {
 	const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
 	if (!match || Buffer.byteLength(match[1]) > 64 * 1024) { throw new Error(`${file}: missing or oversized YAML front matter`); }
 	const { load } = createRequire(path.join(workspaceRoot, 'package.json'))('js-yaml');
-	const metadata = load(match[1]);
-	const id = metadata?.id ?? path.posix.basename(file, '.design.md');
+	const authored = load(match[1]);
+	const id = authored?.id ?? path.posix.basename(file, '.design.md');
+	const metadata = authored && typeof authored === 'object' && !Array.isArray(authored) ? withTopicPresentation(authored, id) : authored;
 	const allowedKinds = expectedKind === 'component' && metadata?.status !== undefined ? ['component', 'primitive', 'composite'] : [expectedKind];
 	const isDraft = metadata?.isDraft ?? metadata?.status === 'draft';
 	if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)

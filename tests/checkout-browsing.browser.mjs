@@ -99,6 +99,37 @@ test('content versions preserve keyboard access, responsive popup geometry, save
 	} finally { await browser.close(); await panel.close(); }
 });
 
+test('a checkout change during an in-flight metadata refresh keeps the latest source and mode', { timeout: 30000 }, async t => {
+	const fixture = createDocumentCheckout(t);
+	rmSync(fixture.bookRoot, { recursive: true });
+	const panel = await createExplorer(fixture.root, { watchCheckout: false });
+	const browser = await chromium.launch({ headless: true });
+	let release;
+	try {
+		const page = await browser.newPage();
+		await page.goto(panel.url);
+		await expect(page.getByRole('heading', { name: 'Source library', exact: true })).toBeVisible();
+		let started;
+		const requested = new Promise(resolve => { started = resolve; });
+		const pending = new Promise(resolve => { release = resolve; });
+		await page.route('**/api/checkouts', async route => {
+			const response = await route.fetch();
+			started();
+			await pending;
+			await route.fulfill({ response });
+		}, { times: 1 });
+		panel.selectCheckout({ root: checkoutRoot });
+		await requested;
+		panel.selectCheckout({ root: fixture.root });
+		const reread = page.waitForRequest(request => new URL(request.url()).pathname === '/api/checkouts');
+		release();
+		await reread;
+		await expect(page.locator('#checkout-mode')).toContainText('no curated design book');
+		await expect(page.getByRole('heading', { name: 'Source library', exact: true })).toBeVisible();
+		await expect(page.locator('#checkout')).toHaveAttribute('title', fixture.root);
+	} finally { release?.(); await browser.close(); await panel.close(); }
+});
+
 test('content version split button starts without product dependencies and separates refresh from its popup', { timeout: 30000 }, async t => {
 	const fixture = createDocumentCheckout(t);
 	rmSync(fixture.bookRoot, { recursive: true });

@@ -75,8 +75,9 @@ test('the full canvas browses specification-owned components, resolves aliases, 
 		await expect(page.locator('[data-topic="modal"] .topic-content')).toHaveAttribute('data-topic-state', 'ready');
 		await expect(page.locator('[data-topic="modal"] h1')).toBeFocused();
 		await page.goto(new URL('/?section=modal&anchor=modal-composition&mode=all', panel.url).href);
-		await expect(page.locator('[data-topic="modal"] #modal-composition')).toBeVisible();
-		await expect(page.locator('[data-topic="modal"] #modal-scenarios')).toContainText('Remote environments');
+		await expect(page.locator('[data-topic="modal"]').getByRole('heading', { name: 'Composition and adaptation', exact: true })).toBeVisible();
+		await expect(page.locator('[data-topic="modal"]').getByRole('heading', { name: 'Scenario applications', exact: true })
+			.locator('..')).toContainText('Remote environments');
 		const components = navigation.locator(':scope > details').filter({ has: page.getByText('Components', { exact: true }) });
 		if (!await components.evaluate(element => element.open)) { await components.locator(':scope > summary').click(); }
 		const search = page.getByRole('searchbox', { name: 'Search topics' });

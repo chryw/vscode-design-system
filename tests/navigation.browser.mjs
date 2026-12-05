@@ -44,7 +44,7 @@ test('guidance-only foundations render their heading and contributor source with
 	const fixture = navigationCheckout(t);
 	const topics = [['motion', 'Motion'], ['colors', 'Colors'], ['tokens', 'Tokens']];
 	for (const [id, title] of topics) {
-		fixture.write(fixture.specification(id), `---\ntitle: "${title}"\nkind: foundation\nisDraft: true\n---\n# ${title}\n\n## Choose deliberately\nKeep the guidance independent of runtime examples.\n`);
+		fixture.write(fixture.specification(id), `---\ntitle: "${title}"\nkind: foundation\npresentation: guidance\nisDraft: true\n---\n# ${title}\n\n## Choose deliberately\nKeep the guidance independent of runtime examples.\n`);
 	}
 	const panel = await createExplorer(fixture.root, { watchCheckout: false, scope: { operation: 'all', active: 'motion' } });
 	const browser = await chromium.launch({ headless: true });

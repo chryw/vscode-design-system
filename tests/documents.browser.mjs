@@ -327,11 +327,11 @@ test('canonical token guidance is self-contained with optional source access mat
 	try {
 		const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
 		await page.goto(panel.url);
-		const guidance = page.locator('#tokens-usage');
+		const guidance = page.getByRole('heading', { name: 'Find the owning foundation', exact: true }).locator('..');
 		await expect(guidance.getByRole('heading', { name: 'Find the owning foundation', exact: true })).toBeVisible();
 		await expect(guidance).toContainText('These summaries route to the owning guidance');
 		await expect(guidance.getByRole('link', { name: 'Read full specification', exact: true })).toHaveCount(0);
-		await expect(page.locator('#tokens-scope').getByRole('link', { name: 'choose by role', exact: true }))
+		await expect(page.getByRole('heading', { name: 'Keep token scope deliberate', exact: true }).locator('..').getByRole('link', { name: 'choose by role', exact: true }))
 			.toHaveAttribute('href', /design-tokens\.instructions\.md.*choose-by-role/);
 		panel.setView({ section: 'documentation', documentId: '.github/instructions/design-tokens.instructions.md' });
 		await expect(page.getByRole('heading', { name: 'Design-token usage in CSS', level: 1, exact: true })).toBeVisible();

@@ -106,7 +106,7 @@ export function markdown(text, headingLevel = 3, options = {}) {
 			table = undefined; paragraph = undefined; lists.length = 0;
 			continue;
 		}
-		const example = !comment && line.match(/^\s*<!--\s*design-example:\s*(?<id>[a-z0-9]+(?:-[a-z0-9]+)*)\s*-->\s*$/);
+		const example = !comment && line.match(/^ {0,3}<!--\s*design-example:\s*(?<id>[a-z0-9]+(?:-[a-z0-9]+)*)\s*-->\s*$/);
 		if (example) {
 			const placeholder = document.createElement('div');
 			placeholder.dataset.designExample = example.groups.id;

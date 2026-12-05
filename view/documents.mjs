@@ -17,7 +17,7 @@ export function documentURL(id = '', { anchor = '', query = '', documentScope = 
 }
 
 export function documentMarkup(document, options = {}) {
-	return markdown(document.markdown, options.level ?? 2, {
+	const markup = markdown(document.markdown, options.level ?? 2, {
 		anchors: true, paragraphs: true, headings: document.headings, prefix: options.prefix, skipTitle: options.skipTitle,
 		resolveReference: (target, image) => {
 			let reference;
@@ -37,6 +37,8 @@ export function documentMarkup(document, options = {}) {
 				?? { href: `/api/document-resource?id=${encodeURIComponent(document.id)}&target=${encodeURIComponent(target)}`, external: true };
 		},
 	});
+	for (const heading of markup.querySelectorAll('[data-document-anchor]')) { heading.dataset.documentSource = document.id; }
+	return markup;
 }
 
 /**
@@ -47,6 +49,7 @@ export function renderSourceSections(target, sections = [], resolveResource, def
 	for (const document of sections) {
 		const section = node('section', undefined, 'article-section source-guidance');
 		section.id = document.sectionId;
+		section.dataset.documentSource = document.id;
 		for (const alias of document.aliases ?? []) {
 			const anchor = node('span');
 			anchor.id = alias;
@@ -54,7 +57,9 @@ export function renderSourceSections(target, sections = [], resolveResource, def
 			anchor.dataset.sectionAlias = 'true';
 			section.append(anchor);
 		}
-		section.append(node('h2', document.title), documentMarkup(document, { level: 3, prefix: `${document.sectionId}-`, resolveResource }));
+		const heading = node('h2', document.title);
+		if (document.anchor) { heading.dataset.documentAnchor = document.anchor; }
+		section.append(heading, documentMarkup(document, { level: 3, prefix: `${document.sectionId}-`, resolveResource }));
 		const before = document.before ?? defaultBefore;
 		if (before) {
 			const next = target.querySelector(`#${CSS.escape(before)}`);

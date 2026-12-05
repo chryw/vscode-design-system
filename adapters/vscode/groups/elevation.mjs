@@ -4,13 +4,17 @@
  *--------------------------------------------------------------------------------------------*/
 /* eslint-disable local/code-no-new-javascript-files -- Fixed no-build canvas modules execute directly in Node or the browser. */
 import { createColorResolver, readColorDefinitionFiles } from '../color-catalog.mjs';
+import { topicPresentations } from '../topics.mjs';
 
 export function load({read,source,root}, palettes = []){
 	const elevationFile = '.github/skills/design-system/foundations/elevation.design.md';
 	const elevationText = read(elevationFile);
-	// The anchor keeps the tier section stable when its heading changes; older checkouts use the original heading.
+	// The configured tier heading selects the section; older checkouts use a legacy anchor or the original heading.
+	const tierTitle = topicPresentations.elevation.sections.tiers.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	const tierHeading = new RegExp(`\\n## ${tierTitle}\\r?\\n`).exec(elevationText);
 	const tierAnchor = elevationText.indexOf('<a id="elevation-tiers"></a>');
-	const tierStart = tierAnchor === -1 ? elevationText.indexOf('## Surface hierarchy') : elevationText.indexOf('\n## ', tierAnchor) + 1;
+	const tierStart = tierHeading ? tierHeading.index + 1
+		: tierAnchor === -1 ? elevationText.indexOf('## Surface hierarchy') : elevationText.indexOf('\n## ', tierAnchor) + 1;
 	const tierEnd = tierStart > 0 ? elevationText.indexOf('\n## ', tierStart) : -1;
 	if (tierStart === -1 || tierEnd === -1) {
 		throw new Error('Elevation guidance changed. Update the source adapter.');
