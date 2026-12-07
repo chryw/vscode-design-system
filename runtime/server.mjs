@@ -292,7 +292,7 @@ export async function createExplorer(root, options = {}) {
 				json({ checkout: canonical, mode: repository.projection.mode, unavailableTopics, contentVersion, versions: contentVersions.list() }); return;
 			}
 			if (url.pathname === '/topics.json' || url.pathname === '/book.json') { json(readBook(roots.book)); return; }
-			if (['/model/documents.mjs', '/model/view-state.mjs', '/model/catalog.mjs', '/model/components.mjs', '/model/repository.mjs', '/model/token-definitions.mjs'].includes(url.pathname)) {
+			if (['/model/marked.mjs', '/model/documents.mjs', '/model/view-state.mjs', '/model/catalog.mjs', '/model/components.mjs', '/model/repository.mjs', '/model/token-definitions.mjs'].includes(url.pathname)) {
 				send(200, 'text/javascript', readFileSync(contained(packageRoot, url.pathname.slice(1))));
 				return;
 			}

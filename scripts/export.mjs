@@ -165,6 +165,7 @@ try {
 	await browser.close();
 	browser = undefined;
 	const portable = await bundle('reference', path.join(assets, 'portable.mjs'), true);
+	const markedLicense = await readFile(new URL('../model/marked.license.txt', import.meta.url), 'utf8');
 	let css = (await Promise.all(['canvas.css', 'shell.css', 'book-navigation.css', 'motion.css'].map(file => readFile(path.join(assets, file), 'utf8')))).join('\n');
 	const font = await readFile(path.join(workspaceRoot, 'node_modules/@vscode/codicons/dist/codicon.ttf'));
 	css = css.replace('/codicon.ttf', `data:font/ttf;base64,${font.toString('base64')}`);
@@ -200,6 +201,8 @@ try {
 	`;
 	const html = `<!doctype html>
 <!-- Copyright (c) Microsoft Corporation. Licensed under the MIT License. -->
+<!-- Marked license
+${markedLicense}-->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="A working snapshot of the Visual Studio Code Design System, topics, and interactive component fixtures.">
 <title>Visual Studio Code Design System — Review snapshot</title><style>${css}</style></head>

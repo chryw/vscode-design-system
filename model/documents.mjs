@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 /* eslint-disable local/code-no-new-javascript-files -- Shared no-build document contracts. */
+import { lexer } from './marked.mjs';
 
 export const documentFormat = 'vscode-design-document';
 export const documentIndexFormat = 'vscode-design-document-index';
@@ -26,6 +27,92 @@ export function plainText(text) {
 	return text.replace(/!?\[([^\]]*)\]\([^)]+\)/g, '$1').replace(/[*_`]/g, '').trim();
 }
 
+function removeIndent(text, width) {
+	let offset = 0;
+	let column = 0;
+	while (offset < text.length && column < width && /[ \t]/.test(text[offset])) {
+		const next = column + (text[offset] === '\t' ? 4 : 1);
+		if (next > width) { return ' '.repeat(next - width) + text.slice(offset + 1); }
+		column = next;
+		offset++;
+	}
+	return text.slice(offset);
+}
+
+/** Uses the bundled product lexer for block boundaries, retaining original code text and source line positions. */
+export function markdownLines(lines) {
+	const result = lines.map(content => ({ kind: 'text', nested: false, content, language: '' }));
+	const marker = /^ {0,3}<!--[ \t]*design-example:[ \t]*[a-z0-9]+(?:-[a-z0-9]+)*[ \t]*-->\s*$/;
+	const indentation = text => text.match(/^[ \t]*/)[0].replaceAll('\t', '    ').length;
+	const sourceLine = (original, row) => {
+		if (original[row] === undefined) { throw new DocumentError('DOCUMENT_PARSE_FAILED', 'Cannot map Markdown token to its source line'); }
+		return original[row];
+	};
+	const walk = (tokens, original, start, nested) => {
+		let row = 0;
+		for (const token of tokens) {
+			const raw = token.raw.split('\n');
+			const length = raw.length - (raw.at(-1) === '' ? 1 : 0);
+			if (token.type !== 'space') {
+				const live = new Set();
+				if (!nested && token.type === 'html') {
+					for (const comment of token.raw.matchAll(/<!--[\s\S]*?-->/g)) {
+						const preceding = token.raw.slice(0, comment.index);
+						const before = preceding.split('\n').at(-1) ?? '';
+						const after = token.raw.slice(comment.index + comment[0].length).split('\n')[0];
+						if (marker.test(before + comment[0] + after)) { live.add(preceding.split('\n').length - 1); }
+					}
+				}
+				for (let index = 0; index < length && start + row + index < result.length; index++) {
+					const content = sourceLine(original, row + index);
+					result[start + row + index] = {
+						kind: token.type === 'hr' ? 'thematic-break' : 'text',
+						nested: nested || token.type === 'list' || token.type === 'blockquote'
+							|| token.type === 'html' && !live.has(index) || marker.test(content) && !live.has(index),
+						content, language: '',
+					};
+				}
+				if (token.type === 'code') {
+					const delimiter = /^(?<indent> {0,3})(?<fence>`{3,}|~{3,})/.exec(raw[0]);
+					const width = delimiter ? indentation(raw[0]) : 4;
+					for (let index = 0; index < length; index++) {
+						const closing = delimiter && index > 0 && new RegExp(`^ {0,3}${delimiter.groups.fence[0]}{${delimiter.groups.fence.length},}[ \\t]*$`).test(raw[index]);
+						result[start + row + index] = {
+							kind: delimiter && index === 0 ? 'fence-start' : closing ? 'fence-end' : 'code',
+							nested, content: removeIndent(sourceLine(original, row + index), width),
+							language: delimiter && index === 0 ? token.lang ?? '' : '',
+						};
+					}
+				}
+				if (token.type === 'blockquote') {
+					walk(lexer(token.text), original.slice(row, row + length).map(line => line.replace(/^(?: {0,3}>[ \t]?)+/, '')), start + row, true);
+				}
+				if (token.type === 'list') {
+					let position = 0;
+					for (const item of token.items) {
+						const offset = token.raw.indexOf(item.raw, position);
+						if (offset < 0) { throw new DocumentError('DOCUMENT_PARSE_FAILED', 'Cannot map Markdown list item to its source'); }
+						const itemRow = token.raw.slice(0, offset).split('\n').length - 1;
+						const text = item.text.split('\n');
+						const source = text.map((line, index) => {
+							const value = sourceLine(original, row + itemRow + index);
+							if (!index) {
+								return value.replace(/^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+/, ' '.repeat(indentation(line)));
+							}
+							return removeIndent(value, Math.max(0, indentation(value) - indentation(line)));
+						});
+						walk(lexer(item.text), source, start + row + itemRow, true);
+						position = offset + item.raw.length;
+					}
+				}
+			}
+			row += raw.length - 1;
+		}
+	};
+	walk(lexer(lines.join('\n')), lines, 0, false);
+	return result;
+}
+
 export function parseDocument(text, { id, origin = 'book' } = {}) {
 	const lines = text.replace(/\r\n?/g, '\n').split('\n');
 	let start = 0;
@@ -39,17 +126,12 @@ export function parseDocument(text, { id, origin = 'book' } = {}) {
 	const headings = [];
 	const references = [];
 	const counts = new Map();
-	let fence;
 	let offset = 0;
 	let aliases = [];
 	let aliasOffset;
+	const blocks = markdownLines(lines.slice(start));
 	for (const [index, line] of lines.slice(start).entries()) {
-		const delimiter = line.match(/^\s*(?<marker>`{3,}|~{3,})(?<rest>.*)$/);
-		if (delimiter) {
-			const marker = delimiter.groups.marker;
-			if (!fence) { fence = marker; }
-			else if (marker[0] === fence[0] && marker.length >= fence.length && !delimiter.groups.rest.trim()) { fence = undefined; }
-		} else if (!fence) {
+		if (blocks[index].kind === 'text' && !blocks[index].nested) {
 			const anchor = line.match(/^\s*<a\s+id=["'](?<id>[\w:-]+)["']\s*>\s*(?:<\/a>)?\s*$/);
 			if (anchor) { aliases.push(anchor.groups.id); aliasOffset ??= offset; }
 			const underline = line.trim() && lines[start + index + 1]?.match(/^\s*(?<rule>={3,}|-{3,})\s*$/);
@@ -69,6 +151,8 @@ export function parseDocument(text, { id, origin = 'book' } = {}) {
 				aliasOffset = undefined;
 			}
 			else if (line.trim() && !anchor) { aliases = []; aliasOffset = undefined; }
+		}
+		if (blocks[index].kind === 'text') {
 			for (const reference of line.matchAll(/`[^`]*`|(?<image>!)?\[(?<label>[^\]]*)\]\((?<target><[^>]+>|[^\s)]+)(?:\s+["'][^"']*["'])?\)/g)) {
 				if (!reference.groups.target) { continue; }
 				references.push({ target: reference.groups.target.replace(/^<|>$/g, ''), image: Boolean(reference.groups.image) });

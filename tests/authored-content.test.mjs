@@ -193,8 +193,8 @@ test('prose, structured specimens, and authoritative excerpts project through tr
 	const source = '.github/skills/design-system/foundations/colors.design.md';
 	const reference = { $text: { file: source, heading: 'Preserve component contracts' } };
 	assert.ok(resolveContent(reference, amend(source, text => text.replace('- Reserve accent for a leading action.', '- Changed source: reserve accent for a leading action.'))).includes('Changed source:'));
-	assert.equal(contentText(updated.baseline, { fontSize: '13px', lineHeight: '1.4em' }),
-		'Workbench baseline: 13px text with 1.4em line-height. Individual widgets can override this.');
+	assert.equal(contentText('Workbench baseline: {fontSize} text with {lineHeight} line-height.', { fontSize: '13px', lineHeight: '1.4em' }),
+		'Workbench baseline: 13px text with 1.4em line-height.');
 });
 
 test('authored chapter definitions come from owning front matter without a hand-maintained topic map', () => {
@@ -464,10 +464,11 @@ test('front matter that no chapter reads fails instead of accumulating', () => {
 
 test('typography specimen text and token rows derive from Markdown subsections', () => {
 	const file = '.github/skills/design-system/foundations/typography.design.md';
+	const baseline = specification(read, 'typography').authored.baseline;
 	const authored = specification(amend(file, text => text
 		.replace('Code with precision, collaborate with or orchestrate a team of agents, and continue your work wherever you are.',
 			'Changed typography sample.')
-		.replace('Workbench baseline: {fontSize}', 'Changed baseline: {fontSize}')
+		.replace(baseline, 'Changed baseline.')
 		.replace('Supporting description · body2', 'Supporting details · body2')), 'typography').authored;
 	assert.deepEqual({
 		sampleText: authored.sampleText,
@@ -475,7 +476,7 @@ test('typography specimen text and token rows derive from Markdown subsections',
 		composition: authored.composition.map(([, text]) => text),
 	}, {
 		sampleText: 'Changed typography sample.',
-		baseline: 'Changed baseline: {fontSize} text with {lineHeight} line-height. Individual widgets can override this.',
+		baseline: 'Changed baseline.',
 		composition: [
 			'Review your workspace',
 			'The heading leads, supporting text stays readable, and compact labels identify context without competing.',

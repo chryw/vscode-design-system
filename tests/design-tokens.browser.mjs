@@ -11,6 +11,33 @@ import { createBrowserHost } from './explorer-browser-host.mjs';
 
 const root = workspaceRoot;
 
+test('typography shows source-backed baseline values with authored guidance', { timeout: 60000 }, async () => {
+	const panel = await createBrowserHost(root, { scope: { operation: 'all', active: 'typography' } });
+	let browser;
+	try {
+		browser = await chromium.launch({ headless: true });
+		const page = await browser.newPage();
+		await page.goto(panel.url);
+		const article = page.locator('[data-topic="typography"]');
+		await expect(article.locator('.topic-content')).toHaveAttribute('data-topic-state', 'ready');
+		const baseline = await page.evaluate(async () => {
+			const response = await fetch('/api/topic?id=typography');
+			if (!response.ok) { throw new Error(`Failed to read typography: ${response.status}`); }
+			return (await response.json()).data.typography.baseline;
+		});
+		const caption = await article.locator('#typography-composition .meta').last().textContent();
+		assert.deepEqual({
+			measurements: caption.startsWith(`Workbench baseline: ${baseline.fontSize} text with ${baseline.lineHeight} line-height.`),
+			guidance: caption.includes('Individual widgets can override'),
+			baselineLabels: (caption.match(/Workbench baseline:/g) ?? []).length,
+			placeholders: /\{(?:fontSize|lineHeight)\}/.test(caption),
+		}, { measurements: true, guidance: true, baselineLabels: 1, placeholders: false });
+	} finally {
+		await browser?.close();
+		await panel.close();
+	}
+});
+
 test('token guidance leads into a page-scrolling reference with working domain deep links', { timeout: 60000 }, async () => {
 	const panel = await createBrowserHost(root, { scope: { operation: 'all', active: 'tokens' } });
 	let browser;

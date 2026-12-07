@@ -1,0 +1,10 @@
+{
+	"name": "marked",
+	"version": "14.0.0",
+	"license": "MIT",
+	"licenseSource": "https://github.com/markedjs/marked/blob/v14.0.0/LICENSE.md",
+	"source": "https://github.com/microsoft/vscode/blob/main/src/vs/base/common/marked/marked.js",
+	"upstream": "https://github.com/markedjs/marked",
+	"sha256": "75746ae6ff08f4e9b94090ed018e5ac1bf7dbb7e8fcdb4ec48784bd6569d9fda",
+	"notes": "Exact generated module bundled with the product validator; no runtime import from the selected documentation checkout. Preserve marked.license.txt when updating."
+}

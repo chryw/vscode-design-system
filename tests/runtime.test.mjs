@@ -25,6 +25,7 @@ import { defaultView, validateState } from '../runtime/view-state.mjs';
 import { readRepository } from '../adapters/vscode/repository.mjs';
 import { hasRichMotion } from './motion-helpers.mjs';
 import { vscodeAdapter } from '../adapters/vscode/readers.mjs';
+import { createBrowserHost } from './explorer-browser-host.mjs';
 
 const root = workspaceRoot;
 const settings = { theme: 'Dark 2026', compareTheme: 'Light 2026', query: '', fixtureId: '', anchor: '' };
@@ -36,6 +37,29 @@ const scratch = prefix => {
 	cpSync(repositoryRoot, path.join(result, '.github/skills/design-system'), { recursive: true });
 	return result;
 };
+
+test('a reused browser host restores topic and documentation views', async () => {
+	const panel = await createExplorer(root, { watchCheckout: false });
+	const previousUrl = process.env.EXPLORER_TEST_URL;
+	try {
+		panel.setView({ query: 'saved typography' }, 'typography');
+		panel.setView({ query: 'saved documents' }, 'documentation');
+		panel.setScope({ operation: 'replace', topics: ['typography'], active: 'typography' });
+		const previous = panel.state;
+		process.env.EXPLORER_TEST_URL = panel.url;
+		const host = await createBrowserHost(root, { scope: { operation: 'all', active: 'typography' } });
+		try {
+			panel.setView({ query: 'temporary' }, 'typography');
+		} finally {
+			await host.close();
+		}
+		assert.deepEqual(panel.state, previous);
+	} finally {
+		if (previousUrl === undefined) { delete process.env.EXPLORER_TEST_URL; }
+		else { process.env.EXPLORER_TEST_URL = previousUrl; }
+		await panel.close();
+	}
+});
 
 test('generated catalogs use specification metadata and reject invalid metadata instead of falling back', t => {
 	const fixture = createDocumentCheckout(t);

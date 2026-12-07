@@ -8,7 +8,7 @@ import test from 'node:test';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { documentExcerpt, documentSection, documentView, parseDocument, resolveDocumentReference, selectDocuments } from '../model/documents.mjs';
+import { documentExcerpt, documentSection, documentView, markdownLines, parseDocument, resolveDocumentReference, selectDocuments } from '../model/documents.mjs';
 import { initialView, readViewURL, validateViewFields, viewProperties, writeViewURL } from '../model/view-state.mjs';
 import { DocumentLibrary } from '../runtime/documents.mjs';
 import { createExplorer } from '../runtime/server.mjs';
@@ -53,6 +53,91 @@ test('fence suffix text does not expose literal headings or references', () => {
 test('heading identifiers match GitHub links to the same Markdown', () => {
 	const document = parseDocument('# Guide\n\n## 9. Text overflow & ellipsis\n\n## Signals, sounds & `announcements`\n', { id: 'guide.md' });
 	assert.deepEqual(document.headings.map(heading => heading.id), ['guide', '9-text-overflow--ellipsis', 'signals-sounds--announcements']);
+});
+
+test('container fences and literal markers do not hide subsequent document headings', () => {
+	const marker = '<!-- design-example: actions -->';
+	const text = `# Guide\n\n- A list item\n${marker}\n\n${marker}\n\n1. Outer\n   - ~~~html\n     ${marker}\n     ## Literal\n     ~~~\n\n> \`\`\`md\n> ${marker}\n> ## Quoted code\n> \`\`\`\n\n    ${marker}\n    ## Indented code\n\n## Actual\n\n${marker}\n\n~~~html\n${marker}\n~~~\n\n## Last\n`;
+	const blocks = markdownLines(text.split('\n'));
+	assert.deepEqual({
+		headings: parseDocument(text).headings.map(heading => heading.title),
+		live: blocks.filter(block => block.kind === 'text' && !block.nested && block.content === marker).length,
+		literal: blocks.filter(block => block.content.trim() === marker && (block.nested || block.kind === 'code')).length,
+	}, { headings: ['Guide', 'Actual', 'Last'], live: 2, literal: 5 });
+});
+
+test('only top-level comments bind examples after tight and loose list blocks', () => {
+	const marker = '<!-- design-example: actions -->';
+	const cases = [
+		[`- item\n${marker}`, 0],
+		[`- item\n\n${marker}`, 1],
+		[`1. item\n${marker}`, 0],
+		[`1. item\n\n${marker}`, 1],
+		[`- outer\n  - inner\n    ${marker}\n\n${marker}`, 1],
+		[`- outer\n  - inner\n\n  ${marker}\n\n${marker}`, 1],
+		[`- ~~~\n  ${marker}\n  ~~~\n${marker}`, 1],
+		[`1. ~~~\n   ${marker}\n   ~~~\n\n${marker}`, 1],
+		[`- item\n\n  continued\n${marker}`, 1],
+		[`> item\n> ${marker}\n\n${marker}`, 1],
+		[`>> ~~~\n>> ${marker}\n>> ~~~\n\n${marker}`, 1],
+		[`    ${marker}\n\n${marker}`, 1],
+		[`\t${marker}\n\n   ${marker}`, 1],
+	];
+	assert.deepEqual(cases.map(([text]) => markdownLines(text.split('\n'))
+		.filter(block => block.kind === 'text' && !block.nested && block.content.trim() === marker).length),
+	cases.map(([, expected]) => expected));
+	const document = parseDocument('- [List](list.md)\n\n> [Quote](quote.md)\n\n- ~~~\n  [Code](code.md)\n  ~~~\n\n## After\n');
+	assert.deepEqual({ headings: document.headings.map(heading => heading.title), links: document.references.map(reference => reference.target) },
+		{ headings: ['After'], links: ['list.md', 'quote.md'] });
+	assert.deepEqual(parseDocument(`- ~~~\n  ## Literal\n\n## After list\n\n> ~~~\n> ## Literal quote\n\n## After quote\n`).headings.map(heading => heading.title),
+		['After list', 'After quote']);
+	const continued = parseDocument('- Preserve the\n  complete list item.\n- Another item.\n\n## After\n\n[Source](source.md)');
+	assert.deepEqual({ headings: continued.headings.map(({ title, line }) => [title, line]), references: continued.references.map(reference => reference.target) },
+		{ headings: [['After', 5]], references: ['source.md'] });
+});
+
+test('indented comments continue paragraphs and quotes while a subsequent top-level example stays live', () => {
+	const marker = '<!-- design-example: actions -->';
+	const prefixes = ['Paragraph', '> quoted', '- item', '1. item', '- outer\n  - inner'];
+	const actual = prefixes.flatMap(prefix => [0, 1, 2, 3].map(indent => {
+		const text = `${prefix}\n${' '.repeat(indent)}${marker}\n\n${marker}`;
+		return markdownLines(text.split('\n')).filter(block => block.kind === 'text' && !block.nested && block.content.trim() === marker).length;
+	}));
+	assert.deepEqual(actual, [2, 1, 1, 1, 2, 1, 1, 1, ...Array(12).fill(1)]);
+});
+
+test('standalone example comments in a top-level HTML block match the validator', () => {
+	const text = '<div>\n<!-- design-example: actions -->\n<!-- design-example: details -->\n</div>\n\n<!-- outer\n<!-- design-example: literal -->\n-->';
+	const blocks = markdownLines(text.split('\n'));
+	assert.deepEqual(blocks.filter(block => block.content.includes('design-example:')).map(({ content, nested }) => ({ content, nested })), [
+		{ content: '<!-- design-example: actions -->', nested: false },
+		{ content: '<!-- design-example: details -->', nested: false },
+		{ content: '<!-- design-example: literal -->', nested: true },
+	]);
+});
+
+test('fenced code retains literal tabs after removing only its container indentation', () => {
+	assert.deepEqual([
+		markdownLines(['```js', '\tconst x = 1;', '```'])[1].content,
+		markdownLines(['- ```js', '  \tconst x = 1;', '  ```'])[1].content,
+		markdownLines(['> ```js', '> \tconst x = 1;', '> ```'])[1].content,
+	], ['\tconst x = 1;', '\tconst x = 1;', '\tconst x = 1;']);
+	assert.deepEqual(markdownLines(['    ```js', '    \tconst x = 1;', '    ```']).map(({ kind, content }) => ({ kind, content })), [
+		{ kind: 'code', content: '```js' }, { kind: 'code', content: '\tconst x = 1;' }, { kind: 'code', content: '```' },
+	]);
+});
+
+test('thematic breaks and ordered-list interruption keep subsequent live markers top-level', () => {
+	const marker = '<!-- design-example: actions -->';
+	const cases = ['---', '***', '___', '* * *', '  ---'].map(rule => `- item\n${rule}\n${marker}`);
+	cases.push(`Paragraph\n2. item\n${marker}`, `Paragraph\n2) item\n${marker}`, `1234567890. item\n${marker}`);
+	assert.deepEqual(cases.map(text => markdownLines(text.split('\n')).filter(block =>
+		block.kind === 'text' && !block.nested && block.content === marker).length), cases.map(() => 1));
+	assert.deepEqual(markdownLines(['-\t~~~html', `\t${marker}`, '\t~~~', '', '## After']).map(({ kind, content }) => ({ kind, content })), [
+		{ kind: 'fence-start', content: '~~~html' }, { kind: 'code', content: marker },
+		{ kind: 'fence-end', content: '~~~' }, { kind: 'text', content: '' }, { kind: 'text', content: '## After' },
+	]);
+	assert.deepEqual(parseDocument(`-\t~~~html\n\t${marker}\n\t~~~\n\n## After`).headings.map(heading => heading.title), ['After']);
 });
 
 test('discovery and search locate ordinary Markdown by content, path, and metadata without a chapter mapping', t => {

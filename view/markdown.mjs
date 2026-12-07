@@ -3,17 +3,17 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 /* eslint-disable local/code-no-new-javascript-files -- No-build, non-executing Markdown presentation. */
-import { parseDocument } from '../model/documents.mjs';
+import { markdownLines, parseDocument } from '../model/documents.mjs';
 
 function inline(target, text, options) {
-	const pattern = /(`[^`]+`|\*\*[^*]+\*\*|!?\[[^\]]*\]\((?:<[^>]+>|[^\s)]+)(?:\s+["'][^"']*["'])?\))/g;
+	const pattern = /(`[^`]+`|\*\*[^*]+\*\*|<!--[ \t]*design-example:[ \t]*[a-z0-9]+(?:-[a-z0-9]+)*[ \t]*-->|!?\[[^\]]*\]\((?:<[^>]+>|[^\s)]+)(?:\s+["'][^"']*["'])?\))/g;
 	let offset = 0;
 	for (const match of text.matchAll(pattern)) {
 		target.append(text.slice(offset, match.index));
 		const part = match[0];
-		if (part.startsWith('`')) {
+		if (part.startsWith('`') || part.startsWith('<!--')) {
 			const code = document.createElement('code');
-			code.textContent = part.slice(1, -1);
+			code.textContent = part.startsWith('`') ? part.slice(1, -1) : part;
 			target.append(code);
 		} else if (part.startsWith('**')) {
 			const strong = document.createElement('strong');
@@ -74,12 +74,12 @@ export function markdown(text, headingLevel = 3, options = {}) {
 	const content = document.createElement('div');
 	content.className = 'prose';
 	const lines = parsed.markdown.split('\n');
+	const blocks = markdownLines(lines);
 	const firstTitle = options.skipTitle ? parsed.headings.find(heading => heading.level === 1) : undefined;
 	const headings = parsed.headings.filter(heading => heading !== firstTitle);
 	const headingsByOffset = new Map(parsed.headings.map(heading => [heading.offset, heading]));
 	const baseLevel = headings.length ? Math.min(...headings.map(heading => heading.level)) : 1;
 	let code;
-	let fence;
 	let table;
 	let paragraph;
 	let comment = false;
@@ -90,28 +90,45 @@ export function markdown(text, headingLevel = 3, options = {}) {
 		const line = lines[index];
 		const currentOffset = offset;
 		offset += line.length + 1;
-		const delimiter = line.match(/^\s*(?<marker>`{3,}|~{3,})(?<language>.*)$/);
-		if (code) {
-			if (delimiter && delimiter.groups.marker[0] === fence[0] && delimiter.groups.marker.length >= fence.length && !delimiter.groups.language.trim()) {
-				code = undefined; fence = undefined;
-			} else { code.textContent += `${line}\n`; }
+		const block = blocks[index];
+		if (block.kind === 'thematic-break') {
+			content.append(document.createElement('hr'));
+			code = undefined; table = undefined; paragraph = undefined; lists.length = 0;
 			continue;
 		}
-		if (delimiter) {
+		if (block.kind === 'fence-end') {
+			code = undefined;
+			continue;
+		}
+		if (block.kind === 'fence-start' || block.kind === 'code') {
+			if (block.kind === 'code' && code) {
+				code.textContent += `${block.content}\n`;
+				continue;
+			}
 			const pre = document.createElement('pre');
 			code = document.createElement('code');
-			code.textContent = '';
-			if (delimiter.groups.language.trim()) { pre.setAttribute('aria-label', `${delimiter.groups.language.trim()} code`); }
-			pre.append(code); content.append(pre); fence = delimiter.groups.marker;
+			code.textContent = block.kind === 'code' ? `${block.content}\n` : '';
+			if (block.language) { pre.setAttribute('aria-label', `${block.language} code`); }
+			pre.append(code); content.append(pre);
 			table = undefined; paragraph = undefined; lists.length = 0;
 			continue;
 		}
-		const example = !comment && line.match(/^ {0,3}<!--\s*design-example:\s*(?<id>[a-z0-9]+(?:-[a-z0-9]+)*)\s*-->\s*$/);
+		code = undefined;
+		const example = !comment && !block.nested && line.match(/^ {0,3}<!--[ \t]*design-example:[ \t]*(?<id>[a-z0-9]+(?:-[a-z0-9]+)*)[ \t]*-->\s*$/);
 		if (example) {
 			const placeholder = document.createElement('div');
 			placeholder.dataset.designExample = example.groups.id;
 			content.append(placeholder);
 			table = undefined; paragraph = undefined; lists.length = 0;
+			continue;
+		}
+		if (block.nested && /^[ \t]*<!--[ \t]*design-example:[ \t]*[a-z0-9]+(?:-[a-z0-9]+)*[ \t]*-->\s*$/.test(block.content)
+			&& !/^[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]+)/.test(line)) {
+			const literal = document.createElement('code');
+			literal.textContent = block.content.trim();
+			const parent = lists.at(-1)?.item ?? (paragraph?.tagName === 'BLOCKQUOTE' ? paragraph : content);
+			if (parent !== content) { parent.append(' '); }
+			parent.append(literal);
 			continue;
 		}
 		if (comment || /^\s*<!--/.test(line)) {
@@ -160,7 +177,7 @@ export function markdown(text, headingLevel = 3, options = {}) {
 		}
 		table = undefined;
 		if (!line.trim()) { paragraph = undefined; lists.length = 0; continue; }
-		const bullet = line.match(/^(?<indent>\s*)(?:(?<number>\d+)\.|[-*])\s+(?<text>.*)/);
+		const bullet = block.nested && line.match(/^(?<indent>\s*)(?:(?<number>\d{1,9})[.)]|[-+*])\s+(?<text>.*)/);
 		if (bullet) {
 			const indent = bullet.groups.indent.replaceAll('\t', '    ').length;
 			const tag = bullet.groups.number ? 'ol' : 'ul';
@@ -185,11 +202,12 @@ export function markdown(text, headingLevel = 3, options = {}) {
 			continue;
 		}
 		lists.length = 0;
-		if (options.paragraphs && paragraph && !line.startsWith('>')) {
+		const quote = /^ {0,3}>\s?/.test(line);
+		if (options.paragraphs && paragraph && !quote) {
 			paragraph.append(' '); inline(paragraph, line.trim(), options);
 		} else {
-			paragraph = document.createElement(line.startsWith('>') ? 'blockquote' : 'p');
-			inline(paragraph, line.replace(/^>\s*/, ''), options); content.append(paragraph);
+			paragraph = document.createElement(quote ? 'blockquote' : 'p');
+			inline(paragraph, line.replace(/^ {0,3}>\s*/, ''), options); content.append(paragraph);
 		}
 	}
 	return content;

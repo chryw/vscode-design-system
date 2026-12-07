@@ -21,6 +21,111 @@ import { parseDocument } from '../model/documents.mjs';
 const root = workspaceRoot;
 const widths = [320, 390, 500, 800, 1440];
 
+test('block interruptions preserve live examples and tabbed list fences render literal code', { timeout: 30000 }, async t => {
+	const fixture = createDocumentCheckout(t);
+	const interruptions = ['---', '***', '___', '* * *', '  ---'].map(rule => `- item\n${rule}`);
+	interruptions.push('Paragraph\n2. item', 'Paragraph\n2) item', '1234567890. item');
+	const ids = interruptions.map((_, index) => `actions-${index}`);
+	const literal = '<!-- design-example: literal -->';
+	fixture.write('.github/skills/design-system/patterns/block-example.design.md',
+		`---\ntitle: Block example\nkind: pattern\nexamples:\n${ids.map(id => `  ${id}: baseUI/Buttons`).join('\n')}\n---\n# Block example\n\n`
+		+ interruptions.map((text, index) => `## Case ${index}\n\n${text}\n<!-- design-example: ${ids[index]} -->\n\n`).join('')
+		+ `## Code\n\n-\t~~~html\n\t${literal}\n\t~~~\n\n## After\n\nFollowing guidance.\n`);
+	const panel = await createExplorer(fixture.root, { scope: { operation: 'all', active: 'block-example' } });
+	const browser = await chromium.launch({ headless: true });
+	try {
+		const page = await browser.newPage();
+		await mockFixtureRenderer(page, fixture.root, ids.map(id => `example/block-example/${id}`));
+		await page.goto(panel.url);
+		const article = page.locator('[data-topic="block-example"]');
+		await expect(article.locator('.topic-content')).toHaveAttribute('data-topic-state', 'ready');
+		await expect(article.locator('[data-design-example]')).toHaveCount(ids.length);
+		await expect(article.locator('pre code')).toHaveText(`${literal}\n`);
+		await expect(article.getByRole('heading', { name: 'After', exact: true })).toBeVisible();
+		await expect(article).toContainText('Following guidance.');
+		const last = article.locator(`[data-design-example="${ids.at(-1)}"]`);
+		await last.scrollIntoViewIfNeeded();
+		await expect(last.locator('.control-stage')).toHaveAttribute('data-preview-state', 'ready');
+	} finally { await browser.close(); await panel.close(); }
+});
+
+test('indented paragraph and quote comments stay literal and fenced tabs survive rendering', { timeout: 30000 }, async t => {
+	const fixture = createDocumentCheckout(t);
+	const ids = ['paragraph', 'quote'];
+	fixture.write('.github/skills/design-system/patterns/comment-example.design.md',
+		`---\ntitle: Comment example\nkind: pattern\nexamples:\n${ids.map(id => `  ${id}: baseUI/Buttons`).join('\n')}\n---\n# Comment example\n\n`
+		+ ids.map((id, index) => `## Case ${index}\n\n${index ? '> quoted' : 'Paragraph'}\n  <!-- design-example: ${id} -->\n\n<!-- design-example: ${id} -->\n\n`).join('')
+		+ '## Code\n\n```js\n\tconst x = 1;\n```\n\n- ```js\n  \tconst x = 1;\n  ```\n\n## After\n\nFollowing guidance.\n');
+	const panel = await createExplorer(fixture.root, { scope: { operation: 'all', active: 'comment-example' } });
+	const browser = await chromium.launch({ headless: true });
+	try {
+		const page = await browser.newPage();
+		await mockFixtureRenderer(page, fixture.root, ids.map(id => `example/comment-example/${id}`));
+		await page.goto(panel.url);
+		const article = page.locator('[data-topic="comment-example"]');
+		await expect(article.locator('.topic-content')).toHaveAttribute('data-topic-state', 'ready');
+		await expect(article.locator('[data-design-example]')).toHaveCount(2);
+		await expect(article.locator('pre code')).toHaveText(['\tconst x = 1;\n', '\tconst x = 1;\n']);
+		for (const id of ids) {
+			await expect(article.locator('code').filter({ hasText: `<!-- design-example: ${id} -->` })).toHaveCount(1);
+			const example = article.locator(`[data-design-example="${id}"]`);
+			await example.scrollIntoViewIfNeeded();
+			await expect(example.locator('.control-stage')).toHaveAttribute('data-preview-state', 'ready');
+		}
+		await expect(article.getByRole('heading', { name: 'After', exact: true })).toBeVisible();
+	} finally { await browser.close(); await panel.close(); }
+});
+
+test('literal inline examples preserve their surrounding list and quote', { timeout: 30000 }, async () => {
+	const panel = await createExplorer(root);
+	const browser = await chromium.launch({ headless: true });
+	try {
+		const page = await browser.newPage();
+		await page.goto(panel.url);
+		const result = await page.evaluate(async () => {
+			const { markdown } = await import('/markdown.mjs');
+			const marker = '<!-- design-example: actions -->';
+			const list = markdown(`- Before ${marker} after\n- ${marker}\n- Next item`);
+			const continued = markdown(`- First\n  Before ${marker} after\n  ${marker}\n- Last`);
+			const quote = markdown(`  > Before ${marker} after\n  > ${marker}`);
+			const lazyQuote = markdown(`> Quote\n  ${marker}`);
+			return {
+				list: [...list.querySelectorAll('li')].map(item => item.textContent),
+				continued: [...continued.querySelectorAll('li')].map(item => item.textContent),
+				quote: [...quote.querySelectorAll('blockquote')].map(item => item.textContent),
+				lazyQuote: lazyQuote.querySelector('blockquote')?.textContent,
+				examples: [list, continued, quote, lazyQuote].reduce((count, element) => count + element.querySelectorAll('[data-design-example]').length, 0),
+			};
+		});
+		assert.deepEqual(result, {
+			list: ['Before <!-- design-example: actions --> after', '<!-- design-example: actions -->', 'Next item'],
+			continued: ['First Before <!-- design-example: actions --> after <!-- design-example: actions -->', 'Last'],
+			quote: ['Before <!-- design-example: actions --> after', '<!-- design-example: actions -->'],
+			lazyQuote: 'Quote <!-- design-example: actions -->',
+			examples: 0,
+		});
+	} finally { await browser.close(); await panel.close(); }
+});
+
+test('a standalone example in a top-level HTML block renders its fixture', { timeout: 30000 }, async t => {
+	const fixture = createDocumentCheckout(t);
+	fixture.write('.github/skills/design-system/patterns/html-example.design.md',
+		'---\ntitle: HTML example\nkind: pattern\nexamples:\n  actions: baseUI/Buttons\n---\n'
+		+ '# HTML example\n\n## Usage\n\n<div>\n<!-- design-example: actions -->\n</div>\n');
+	const panel = await createExplorer(fixture.root, { scope: { operation: 'all', active: 'html-example' } });
+	const browser = await chromium.launch({ headless: true });
+	try {
+		const page = await browser.newPage();
+		await mockFixtureRenderer(page, fixture.root, ['example/html-example/actions']);
+		await page.goto(panel.url);
+		const article = page.locator('[data-topic="html-example"]');
+		await expect(article.locator('.topic-content')).toHaveAttribute('data-topic-state', 'ready');
+		const example = article.locator('[data-design-example="actions"]');
+		await expect(example).toHaveCount(1);
+		await expect(example.locator('.control-stage')).toHaveAttribute('data-preview-state', 'ready');
+	} finally { await browser.close(); await panel.close(); }
+});
+
 test('shared examples render in guidance and component sections and report unavailable or invalid examples', { timeout: 60000 }, async t => {
 	const fixture = createDocumentCheckout(t);
 	const bindings = 'examples:\n  actions: "baseUI/Buttons"\n';
@@ -31,8 +136,9 @@ test('shared examples render in guidance and component sections and report unava
 		`---\ntitle: Example pattern\nkind: pattern\n${bindings}---\n# Example pattern\n\n## Usage\n\nExplanation before.\n\n${marker}\n\nExplanation after.\n`);
 	const componentFile = 'src/vs/feature/example-control.design.md';
 	const componentBindings = 'examples:\n  actions: "baseUI/Buttons"\n  details: "baseUI/Buttons"\n';
+	const literalExamples = '- Lazy list continuation\n<!-- design-example: details -->\n\n1. Ordered item\n   - ~~~html\n     <!-- design-example: details -->\n     ## Literal nested heading\n     ~~~\n\n> <!-- design-example: details -->\n\n';
 	fixture.write(componentFile,
-		`---\ntitle: Example control\nkind: component\n${componentBindings}---\n# Example control\n\n## Overview\n\nOverview.\n\n## Usage\n\nExplanation before.\n\n${marker}\n\nExplanation after.\n\n## Preview\n\nPreview.\n\n    <!-- design-example: details -->\n\n\`\`\`\n\`\`\` not a close\n<!-- design-example: details -->\n\`\`\`\n\n## Accessibility\n\nAccessible usage.\n\n<!-- design-example: details -->\n`);
+		`---\ntitle: Example control\nkind: component\n${componentBindings}---\n# Example control\n\n## Overview\n\nOverview.\n\n## Usage\n\nExplanation before.\n\n${marker}\n\nExplanation after.\n\n${literalExamples}## Preview\n\nPreview.\n\n- A literal marker\n  <!-- design-example: details -->\n\n- ~~~html\n  <!-- design-example: details -->\n  ~~~\n\n    <!-- design-example: details -->\n\n\`\`\`\n\`\`\` not a close\n<!-- design-example: details -->\n\`\`\`\n\n## Accessibility\n\nAccessible usage.\n\n<!-- design-example: details -->\n`);
 	const panel = await createExplorer(fixture.root, { scope: { operation: 'all', active: 'example-foundation' } });
 	let browser;
 	try {
@@ -70,6 +176,10 @@ test('shared examples render in guidance and component sections and report unava
 				await expect(accessibility.locator('.control-stage')).toHaveAttribute('data-preview-state', 'ready');
 				// Markers indented four or more spaces are Markdown code, not live examples.
 				await expect(article.locator('[data-design-example="details"]')).toHaveCount(1);
+				await expect(article.getByRole('heading', { name: 'Accessibility', exact: true })).toBeVisible();
+				assert.equal(await article.locator('code').evaluateAll(elements => elements.filter(element =>
+					element.textContent.includes('<!-- design-example: details -->')).length), 3);
+				await expect(article.getByRole('heading', { name: 'Literal nested heading', exact: true })).toHaveCount(0);
 			}
 		}
 		await page.unroute('**/api/fixtures*');

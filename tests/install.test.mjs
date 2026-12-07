@@ -17,17 +17,25 @@ test('workspace installation contains only the viewer, stays locally ignored, an
 	const before = JSON.stringify(readRepository(root).projection.book);
 	const first = install(root);
 	const target = first.installed;
+	const lexerLicense = readFileSync(new URL('../model/marked.license.txt', import.meta.url), 'utf8');
+	assert.deepEqual([
+		'Copyright (c) 2018+, MarkedJS',
+		'Copyright (c) 2011-2018, Christopher Jeffrey',
+		'Copyright © 2004, John Gruber',
+	].map(notice => lexerLicense.includes(notice)), [true, true, true]);
 	assert.deepEqual({
 		viewer: existsSync(path.join(target, 'extension.mjs')),
 		controller: existsSync(path.join(target, 'adapters/vscode/readers.mjs')),
 		guidance: existsSync(path.join(target, '.github/design-system')),
 		product: existsSync(path.join(target, 'src')),
 		dependencies: existsSync(path.join(target, 'node_modules')),
+		lexerLicense: readFileSync(path.join(target, 'model/marked.license.txt'), 'utf8'),
 		bookUnchanged: JSON.stringify(readRepository(root).projection.book) === before,
 		ignored: execFileSync('git', ['check-ignore', '.github/extensions/vscode-design-system'], { cwd: root, encoding: 'utf8' }).trim(),
 		input: first.input,
 	}, {
 		viewer: true, controller: true, guidance: false, product: false, dependencies: false, bookUnchanged: true,
+		lexerLicense,
 		ignored: '.github/extensions/vscode-design-system', input: { root },
 	});
 	assert.throws(() => install(root), /Already installed/);

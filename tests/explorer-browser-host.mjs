@@ -23,7 +23,15 @@ export async function createBrowserHost(root, options) {
 	return {
 		url, state,
 		close: async () => {
-			for (const [topic, patch] of Object.entries(previous.views)) { await request('/api/view', { topic, patch }); }
+			for (const [topic, patch] of Object.entries(previous.views)) {
+				const restored = { ...patch };
+				if (topic !== 'documentation') {
+					delete restored.documentId;
+					delete restored.documentScope;
+					delete restored.documentOffset;
+				}
+				await request('/api/view', { topic, patch: restored });
+			}
 			await request('/api/scope', previous.scope.mode === 'all'
 				? { operation: 'all', active: previous.scope.active, layout: previous.scope.layout }
 				: { operation: 'replace', topics: previous.scope.topics, active: previous.scope.active, layout: previous.scope.layout });

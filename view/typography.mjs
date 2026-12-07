@@ -76,7 +76,11 @@ export function renderTypography(content, system) {
 		line.style.fontWeight = id.includes('heading') ? '600' : '400';
 		compositionSample.append(line);
 	}
-	composition.append(exampleViewer(compositionSample), node('p', contentText(authored.baseline, model.baseline), 'meta'));
+	const baseline = contentText(authored.baseline, model.baseline);
+	const baselineCaption = /\{(?:fontSize|lineHeight)\}/.test(authored.baseline)
+		? baseline
+		: `Workbench baseline: ${model.baseline.fontSize} text with ${model.baseline.lineHeight} line-height. ${baseline}`;
+	composition.append(exampleViewer(compositionSample), node('p', baselineCaption, 'meta'));
 	const metrics = system.page?.source || system.reference.scales.readingMetrics.length
 		? specimen('metrics')
 		: undefined;
