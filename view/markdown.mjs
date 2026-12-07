@@ -92,7 +92,7 @@ export function markdown(text, headingLevel = 3, options = {}) {
 		offset += line.length + 1;
 		const delimiter = line.match(/^\s*(?<marker>`{3,}|~{3,})(?<language>.*)$/);
 		if (code) {
-			if (delimiter && delimiter.groups.marker[0] === fence[0] && delimiter.groups.marker.length >= fence.length) {
+			if (delimiter && delimiter.groups.marker[0] === fence[0] && delimiter.groups.marker.length >= fence.length && !delimiter.groups.language.trim()) {
 				code = undefined; fence = undefined;
 			} else { code.textContent += `${line}\n`; }
 			continue;

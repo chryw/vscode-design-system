@@ -42,6 +42,14 @@ test('a heading owns its preceding anchors, not the previous section', () => {
 	], ['First body.', 'Second body.']);
 });
 
+test('fence suffix text does not expose literal headings or references', () => {
+	const document = parseDocument('# Guide\n\n```\n``` not a close\n## Literal\n[Literal](missing.md)\n```  \n\n## Actual\n[Actual](actual.md)\n');
+	assert.deepEqual({
+		headings: document.headings.map(heading => heading.id),
+		references: document.references.map(reference => reference.target),
+	}, { headings: ['guide', 'actual'], references: ['actual.md'] });
+});
+
 test('heading identifiers match GitHub links to the same Markdown', () => {
 	const document = parseDocument('# Guide\n\n## 9. Text overflow & ellipsis\n\n## Signals, sounds & `announcements`\n', { id: 'guide.md' });
 	assert.deepEqual(document.headings.map(heading => heading.id), ['guide', '9-text-overflow--ellipsis', 'signals-sounds--announcements']);

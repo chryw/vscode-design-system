@@ -44,11 +44,11 @@ export function parseDocument(text, { id, origin = 'book' } = {}) {
 	let aliases = [];
 	let aliasOffset;
 	for (const [index, line] of lines.slice(start).entries()) {
-		const delimiter = line.match(/^\s*(?<marker>`{3,}|~{3,})/);
+		const delimiter = line.match(/^\s*(?<marker>`{3,}|~{3,})(?<rest>.*)$/);
 		if (delimiter) {
 			const marker = delimiter.groups.marker;
 			if (!fence) { fence = marker; }
-			else if (marker[0] === fence[0] && marker.length >= fence.length) { fence = undefined; }
+			else if (marker[0] === fence[0] && marker.length >= fence.length && !delimiter.groups.rest.trim()) { fence = undefined; }
 		} else if (!fence) {
 			const anchor = line.match(/^\s*<a\s+id=["'](?<id>[\w:-]+)["']\s*>\s*(?:<\/a>)?\s*$/);
 			if (anchor) { aliases.push(anchor.groups.id); aliasOffset ??= offset; }

@@ -32,7 +32,7 @@ test('shared examples render in guidance and component sections and report unava
 	const componentFile = 'src/vs/feature/example-control.design.md';
 	const componentBindings = 'examples:\n  actions: "baseUI/Buttons"\n  details: "baseUI/Buttons"\n';
 	fixture.write(componentFile,
-		`---\ntitle: Example control\nkind: component\n${componentBindings}---\n# Example control\n\n## Overview\n\nOverview.\n\n## Usage\n\nExplanation before.\n\n${marker}\n\nExplanation after.\n\n## Preview\n\nPreview.\n\n    <!-- design-example: details -->\n\n## Accessibility\n\nAccessible usage.\n\n<!-- design-example: details -->\n`);
+		`---\ntitle: Example control\nkind: component\n${componentBindings}---\n# Example control\n\n## Overview\n\nOverview.\n\n## Usage\n\nExplanation before.\n\n${marker}\n\nExplanation after.\n\n## Preview\n\nPreview.\n\n    <!-- design-example: details -->\n\n\`\`\`\n\`\`\` not a close\n<!-- design-example: details -->\n\`\`\`\n\n## Accessibility\n\nAccessible usage.\n\n<!-- design-example: details -->\n`);
 	const panel = await createExplorer(fixture.root, { scope: { operation: 'all', active: 'example-foundation' } });
 	let browser;
 	try {
