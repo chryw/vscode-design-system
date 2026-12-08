@@ -1,8 +1,14 @@
-name: Deploy snapshot releases
+name: Deploy main design reference
 
 on:
+  schedule:
+    - cron: '17,47 * * * *'
+  push:
+    branches: [main]
   release:
     types: [published]
+  repository_dispatch:
+    types: [design-specs-updated]
   workflow_dispatch:
 
 permissions:
@@ -13,24 +19,123 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'snapshot-')
+  changes:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'snapshot-')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       pages: read
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
+      commit: ${{ steps.check.outputs.commit }}
+      viewer: ${{ steps.check.outputs.viewer }}
     steps:
       - uses: actions/checkout@v4
         with:
+          path: viewer
           ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: microsoft/vscode
+          ref: main
+          path: vscode
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - name: Assemble verified snapshot releases
+          node-version-file: vscode/.nvmrc
+      - name: Check design files against the last successful deployment
+        id: check
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-        run: node scripts/build-snapshot-pages.mjs --repository "$REPOSITORY" --output "$RUNNER_TEMP/snapshot-site"
+          FORCE: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'release' }}
+        run: |
+          set -euo pipefail
+          pages_url=$(gh api "repos/$REPOSITORY/pages" --jq .html_url)
+          args=()
+          if [ "$FORCE" = true ]; then args+=(--force); fi
+          node viewer/scripts/main-snapshot.mjs --root vscode --previous-url "${pages_url%/}/snapshot.json" "${args[@]}"
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pages: read
+    env:
+      FOUNDRY_LOCAL_SKIP_INSTALL: '1'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: viewer
+          ref: ${{ needs.changes.outputs.viewer }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: microsoft/vscode
+          ref: ${{ needs.changes.outputs.commit }}
+          path: vscode
+          persist-credentials: false
+      - name: Record the pinned main revision
+        working-directory: vscode
+        env:
+          CONTENT_COMMIT: ${{ needs.changes.outputs.commit }}
+        run: git update-ref refs/remotes/origin/main "$CONTENT_COMMIT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: vscode/.nvmrc
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: vscode/package.json
+          run_install: false
+      - name: Install Linux build prerequisites
+        working-directory: vscode
+        run: |
+          set -euo pipefail
+          ./build/azure-pipelines/linux/apt-retry.sh sudo apt-get update
+          xargs -a .github/actions/install-linux-packages/packages.txt ./build/azure-pipelines/linux/apt-retry.sh sudo apt-get install -y
+      - name: Install Electron headers
+        working-directory: vscode
+        run: pnpm run preinstall
+      - name: Install VS Code dependencies
+        working-directory: vscode
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Same registry and retry policy as VS Code's own GitHub Actions: no committed .npmrc, frozen lockfile.
+          for i in 1 2 3 4 5; do
+            pnpm install --frozen-lockfile && break
+            if [ "$i" -eq 5 ]; then echo "::error::pnpm install failed five times" >&2; exit 1; fi
+            echo "pnpm install attempt $i failed, retrying..."
+            sleep $((i * 10))
+          done
+      - name: Prepare the client and Chromium
+        working-directory: vscode
+        run: |
+          set -euo pipefail
+          pnpm run build-fast --client-only
+          pnpm exec playwright install --with-deps chromium
+      - name: Test snapshot tooling
+        working-directory: vscode
+        run: node --test ../viewer/tests/snapshot-release.test.mjs ../viewer/tests/main-snapshot.test.mjs
+      - name: Build and verify every chapter
+        working-directory: vscode
+        env:
+          CONTENT_COMMIT: ${{ needs.changes.outputs.commit }}
+        run: node ../viewer/scripts/release-snapshot.mjs --root . --main --tag "snapshot-main-$CONTENT_COMMIT" --output "$RUNNER_TEMP/main-snapshot"
+      - name: Preserve archived URLs and assemble the main site
+        working-directory: vscode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: node ../viewer/scripts/build-snapshot-pages.mjs --repository "$REPOSITORY" --current "$RUNNER_TEMP/main-snapshot" --output "$RUNNER_TEMP/snapshot-site"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -39,6 +144,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       page_url: ${{ steps.deployment.outputs.page_url }}
     permissions:
@@ -51,26 +157,55 @@ jobs:
       - uses: actions/deploy-pages@v4
         id: deployment
 
-  link-software-release:
-    needs: deploy
+  verify:
+    needs: [changes, deploy]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the deployed main revision
+        env:
+          PAGES_URL: ${{ needs.deploy.outputs.page_url }}
+          CONTENT_COMMIT: ${{ needs.changes.outputs.commit }}
+          VIEWER_COMMIT: ${{ needs.changes.outputs.viewer }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            if curl --fail --silent --show-error "${PAGES_URL%/}/snapshot.json?run=$GITHUB_RUN_ID-$attempt" -o "$RUNNER_TEMP/deployed.json" &&
+              jq -e --arg commit "$CONTENT_COMMIT" --arg viewer "$VIEWER_COMMIT" \
+                '.channel == "main" and .content.commit == $commit and .viewer.commit == $viewer' "$RUNNER_TEMP/deployed.json" &&
+              curl --fail --silent --show-error "${PAGES_URL%/}/?run=$GITHUB_RUN_ID-$attempt" -o "$RUNNER_TEMP/deployed.html" &&
+              echo "$(jq -r .sha256 "$RUNNER_TEMP/deployed.json")  $RUNNER_TEMP/deployed.html" | sha256sum --check; then
+              echo "Published [$CONTENT_COMMIT](${PAGES_URL}) from VS Code main." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Pages did not serve the expected main snapshot."
+          exit 1
+
+  link-software-release:
+    needs: [deploy, verify]
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'snapshot-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Assemble verified release metadata
+      - name: Link the archived snapshot from its software release
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-        run: node scripts/build-snapshot-pages.mjs --repository "$REPOSITORY" --output "$RUNNER_TEMP/snapshot-site"
-      - name: Link deployed snapshot from its software release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
+          SNAPSHOT_TAG: ${{ github.event.release.tag_name }}
           PAGES_URL: ${{ needs.deploy.outputs.page_url }}
-        run: node scripts/link-snapshot-release.mjs --directory "$RUNNER_TEMP/snapshot-site" --repository "$REPOSITORY" --pages-url "$PAGES_URL"
+        run: |
+          set -euo pipefail
+          gh release download "$SNAPSHOT_TAG" --repo "$REPOSITORY" --dir "$RUNNER_TEMP/release" --pattern design-system.html --pattern snapshot.json
+          cp "$RUNNER_TEMP/release/design-system.html" "$RUNNER_TEMP/release/index.html"
+          node scripts/link-snapshot-release.mjs --directory "$RUNNER_TEMP/release" --repository "$REPOSITORY" --pages-url "$PAGES_URL"

@@ -36,7 +36,7 @@ Use `--allow-public` only with authority to publish that content publicly. Prese
 
 ## Verify the Action and native delivery
 
-The **Deploy snapshot releases** GitHub Action verifies the assets, deploys all versioned snapshots, preserves old URLs, and adds the deployed link to the matching software release. The link step requires an exact viewer commit match and preserves the rest of the release notes.
+The **Deploy main design reference** GitHub Action rebuilds the Pages root from VS Code main, verifies and preserves all archived snapshot URLs without a version picker, and adds the archived link to the matching software release. The link step requires an exact viewer commit match and preserves the rest of the release notes. Automatic design-document refreshes do not create software releases or update the local plugin.
 
 Wait for the actual workflow result, then fetch the versioned URL and verify a rendered chapter plus an interactive example. If the event did not start a run, dispatch `snapshots-pages.yml` on the approved default branch. Respect environment approvals; a queued deployment is not success.
 

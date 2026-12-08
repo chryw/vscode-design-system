@@ -2,7 +2,7 @@
 
 Explore VS Code's design guidance alongside the tokens, APIs, and examples it describes. This repository provides the **viewer**, available as a Copilot canvas or in a browser. Your **VS Code worktree** provides the design specs, code, and fixtures.
 
-[Browse the published snapshot](https://chryw.github.io/vscode-design-system/) without installing the plugin.
+[Browse the design reference from VS Code main](https://chryw.github.io/vscode-design-system/) without installing the plugin. The hosted site follows `main` automatically; checkout selection is available in the local canvas.
 
 ## Quick start
 

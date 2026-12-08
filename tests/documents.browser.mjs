@@ -176,7 +176,9 @@ test('portable navigation retains document links and page history without live A
 		const errors = [];
 		const apiRequests = [];
 		page.on('pageerror', error => errors.push(error.message));
-		await page.addInitScript(snapshot => { globalThis.designSnapshot = snapshot; }, snapshot);
+		await page.addInitScript(snapshot => {
+			globalThis.designSnapshot = { ...snapshot, ...(new URL(location.href).searchParams.has('main') ? { channel: 'main' } : {}) };
+		}, snapshot);
 		await page.route('**/api/**', route => { apiRequests.push(route.request().url()); return route.abort(); });
 		await page.route('**/portable.mjs', route => route.fulfill({
 			contentType: 'text/javascript', body: readFileSync(new URL('../view/portable.mjs', import.meta.url), 'utf8'),
@@ -260,6 +262,19 @@ test('portable navigation retains document links and page history without live A
 		const outside = page.getByRole('link', { name: 'Read authoring (opens in a new tab)', exact: true });
 		await expect(outside).toHaveAttribute('href', `https://github.com/microsoft/vscode/blob/${snapshot.commit}/.github/skills/design-system/references/authoring-conventions.md#`);
 		await expect(outside).toHaveAttribute('target', '_blank');
+		await page.goto(new URL('/snapshot.html?topic=accessibility&main', panel.url).href);
+		await expect(page.locator('h1')).toHaveText('Accessibility');
+		const main = page.getByRole('link', { name: 'Source repository: microsoft/vscode on GitHub (opens in a new tab)', exact: true });
+		await expect(main).toHaveText('');
+		await expect(main).toHaveAttribute('href', 'https://github.com/microsoft/vscode');
+		await expect(main).toHaveAttribute('title', 'Source repository: microsoft/vscode');
+		await expect(main.locator('.codicon-github')).toBeVisible();
+		await main.focus();
+		await expect(main).toBeFocused();
+		await expect(page.locator('#snapshot-toggle, #snapshot-details, #snapshot-release-index')).toHaveCount(0);
+		await expect(page.getByRole('combobox', { name: 'Version', exact: true })).toHaveCount(0);
+		await page.setViewportSize({ width: 390, height: 900 });
+		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 		assert.deepEqual({ errors, apiRequests }, { errors: [], apiRequests: [] });
 	} finally { await browser.close(); await panel.close(); }
 });

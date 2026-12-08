@@ -55,7 +55,7 @@ test('snapshot builds reject source-library checkouts before creating output', a
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('Pages retains old snapshots and chooses the newest publication without lexical tag ordering', async () => {
+test('Pages always serves main without version controls and retains verified archived URLs', async () => {
 	const root = await mkdtemp(path.join(os.tmpdir(), 'snapshot-site-'));
 	try {
 		const html = title => `<h1>${title}</h1><script id="snapshot-payload" type="application/json">${JSON.stringify({
@@ -65,6 +65,8 @@ test('Pages retains old snapshots and chooses the newest publication without lex
 		const latestHTML = html('New');
 		const old = await snapshot(root, 'snapshot-z-old', oldHTML);
 		const latest = await snapshot(root, 'snapshot-a-new', latestHTML);
+		const mainHTML = html('Main');
+		const main = await snapshot(root, 'snapshot-main', mainHTML, { channel: 'main', content: { commit: 'c'.repeat(40), modified: false } });
 		const release = (tag, date) => ({ tag_name: tag, published_at: date, draft: false,
 			assets: [{ name: 'design-system.html' }, { name: 'snapshot.json' }] });
 		const releases = [
@@ -78,29 +80,28 @@ test('Pages retains old snapshots and chooses the newest publication without lex
 			return '';
 		};
 		const output = path.join(root, 'site');
-		await buildSnapshotPages({ repository: 'team/book', output, github });
+		const build = options => buildSnapshotPages({ repository: 'team/book', current: main.directory, github, ...options });
+		await build({ output });
 		assert.deepEqual({
-			latest: snapshotSourceHTML(await readFile(path.join(output, 'index.html'), 'utf8')),
-			old: snapshotSourceHTML(await readFile(path.join(output, 'snapshots/snapshot-z-old/index.html'), 'utf8')),
-			new: snapshotSourceHTML(await readFile(path.join(output, 'snapshots/snapshot-a-new/index.html'), 'utf8')),
+			root: await readFile(path.join(output, 'index.html'), 'utf8'),
+			old: await readFile(path.join(output, 'snapshots/snapshot-z-old/index.html'), 'utf8'),
+			new: await readFile(path.join(output, 'snapshots/snapshot-a-new/index.html'), 'utf8'),
 			versions: await readdir(path.join(output, 'snapshots')),
-		}, { latest: latestHTML, old: oldHTML, new: latestHTML, versions: ['snapshot-a-new', 'snapshot-z-old'] });
-		const hosted = await readFile(path.join(output, 'snapshots/snapshot-z-old/index.html'), 'utf8');
-		const index = JSON.parse(hosted.split('data-base="../../">')[1].split('</script>')[0]);
-		assert.deepEqual(index, {
-			current: 'snapshot-z-old', latest: 'snapshot-a-new',
-			versions: [
-				{ tag: 'snapshot-a-new', label: 'snapshot-a-new', topics: ['principles'] },
-				{ tag: 'snapshot-z-old', label: 'snapshot-z-old', topics: ['principles'] },
-			],
-		});
+			manifest: JSON.parse(await readFile(path.join(output, 'snapshot.json'), 'utf8')),
+		}, { root: mainHTML, old: oldHTML, new: latestHTML, versions: ['snapshot-a-new', 'snapshot-z-old'], manifest: main.manifest });
+		assert.ok(!(await readdir(output)).includes('snapshot-versions.mjs'));
+		await assert.rejects(build({ current: old.directory, output: path.join(root, 'not-main') }), /must target main/);
+		await assert.rejects(build({ current: undefined, output: path.join(root, 'no-main') }), /--current/);
 		await writeFile(path.join(latest.directory, 'design-system.html'), 'Corrupted');
-		await assert.rejects(buildSnapshotPages({ repository: 'team/book', output: path.join(root, 'bad-site'), github }), /checksum/);
+		await assert.rejects(build({ output: path.join(root, 'bad-site') }), /checksum/);
 		await assert.rejects(readFile(path.join(root, 'bad-site/index.html')), { code: 'ENOENT' });
-		assert.equal(snapshotSourceHTML(await readFile(path.join(output, 'index.html'), 'utf8')), latestHTML);
+		assert.equal(await readFile(path.join(output, 'index.html'), 'utf8'), mainHTML);
 		await writeFile(path.join(latest.directory, 'design-system.html'), latestHTML);
 		releases[0].assets = [];
-		await assert.rejects(buildSnapshotPages({ repository: 'team/book', output: path.join(root, 'missing-site'), github }), /missing design-system.html/);
+		await assert.rejects(build({ output: path.join(root, 'missing-site') }), /missing design-system.html/);
+		const empty = path.join(root, 'no-archives');
+		await build({ output: empty, github: () => '[[]]' });
+		assert.equal(await readFile(path.join(empty, 'index.html'), 'utf8'), mainHTML);
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 

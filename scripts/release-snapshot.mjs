@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { packageRoot } from '../runtime/paths.mjs';
 import { readRepository } from '../adapters/vscode/repository.mjs';
+import { mainSnapshotInputs } from './main-snapshot.mjs';
 
 const assets = ['design-system.html', 'snapshot.json'];
 const runGit = (root, args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).trim();
@@ -86,11 +87,12 @@ async function checkRendering(file, root) {
 	} finally { await browser.close(); }
 }
 
-export async function buildSnapshot({ root, output, tag }) {
+export async function buildSnapshot({ root, output, tag, main = false }) {
 	validateSnapshotTag(tag);
 	assert.ok(root && output, 'Select --root <prepared VS Code checkout> and --output <new directory>');
 	root = path.resolve(root);
 	output = path.resolve(output);
+	const inputs = main ? mainSnapshotInputs(root) : undefined;
 	const repository = readRepository(root);
 	assert.ok(['curated', 'authored'].includes(repository.projection.mode), 'The selected checkout has no curated design-system guidance');
 	await mkdir(output);
@@ -99,7 +101,7 @@ export async function buildSnapshot({ root, output, tag }) {
 		cwd: root, stdio: 'inherit', timeout: 180000,
 	});
 	run('book.mjs', ['validate', '--root', root]);
-	run('export.mjs', [path.join(output, 'design-system.html'), '--root', root, '--guidance-only']);
+	run('export.mjs', [path.join(output, 'design-system.html'), '--root', root, '--guidance-only', ...(main ? ['--main'] : [])]);
 	const rendered = await checkRendering(path.join(output, 'design-system.html'), root);
 	assert.deepEqual(await Promise.all([sourceFingerprint(root, output), sourceFingerprint(packageRoot, output)]), before,
 		'Sources changed while building. Discard this output and retry after edits settle.');
@@ -109,6 +111,7 @@ export async function buildSnapshot({ root, output, tag }) {
 		viewer: { version: metadata.version, commit: runGit(packageRoot, ['rev-parse', 'HEAD']), modified: Boolean(runGit(packageRoot, ['status', '--porcelain'])) },
 		content: { commit: rendered.commit, branch: runGit(root, ['branch', '--show-current']), modified: rendered.modified },
 		renderedTopics: rendered.topics.length, sha256: sha256(await readFile(path.join(output, 'design-system.html'))),
+		...(main ? { channel: 'main', inputs } : {}),
 	};
 	await writeFile(path.join(output, 'snapshot.json'), `${JSON.stringify(manifest, null, '\t')}\n`);
 	console.log(JSON.stringify({ output, ...manifest }, null, '\t'));
@@ -138,7 +141,7 @@ export async function publishSnapshot(directory, { repository, allowPublic = fal
 	if (!base.pathname.endsWith('/')) { base.pathname += '/'; }
 	const url = new URL(`snapshots/${manifest.tag}/`, base).href;
 	const notes = path.join(directory, 'release-notes.md');
-	await writeFile(notes, `Browse this frozen design-system exploration: ${url}\n\nDownload **design-system.html** to browse offline. No VS Code or checkout is needed.\n\nContent: \`${manifest.content.commit}\`${manifest.content.modified ? ' (includes saved working changes)' : ''}.\nViewer: \`${manifest.viewer.commit}\`.\n\nThe Pages link becomes available after **Deploy snapshot releases** succeeds. This is a working exploration, not a published specification.\n`);
+	await writeFile(notes, `Browse this frozen design-system exploration: ${url}\n\nDownload **design-system.html** to browse offline. No VS Code or checkout is needed.\n\nContent: \`${manifest.content.commit}\`${manifest.content.modified ? ' (includes saved working changes)' : ''}.\nViewer: \`${manifest.viewer.commit}\`.\n\nThe Pages link becomes available after **Deploy main design reference** succeeds. This is a working exploration, not a published specification.\n`);
 	github(['release', 'create', manifest.tag, '--repo', repository, '--target', manifest.viewer.commit, '--draft',
 		'--prerelease', '--latest=false', '--title', manifest.tag, '--notes-file', notes,
 		...assets.map(file => path.join(directory, file))]);
@@ -159,14 +162,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
 	const { values } = parseArgs({ options: {
 		root: { type: 'string' }, output: { type: 'string' }, tag: { type: 'string' }, repository: { type: 'string' },
 		publish: { type: 'boolean', default: false }, 'allow-public': { type: 'boolean', default: false },
+		main: { type: 'boolean', default: false },
 		help: { type: 'boolean', default: false },
 	} });
 	if (values.help) {
-		console.log('Build: node scripts/release-snapshot.mjs --root <checkout> --tag snapshot-<name> --output <new directory>\nPublish reviewed output: node scripts/release-snapshot.mjs --output <directory> --publish --repository <owner/repo> [--allow-public]');
+		console.log('Build: node scripts/release-snapshot.mjs --root <checkout> --tag snapshot-<name> --output <new directory> [--main]\nPublish reviewed output: node scripts/release-snapshot.mjs --output <directory> --publish --repository <owner/repo> [--allow-public]');
 	} else {
 		assert.ok(values.publish || !values.repository && !values['allow-public'], '--repository and --allow-public require --publish');
 		if (values.publish) {
-			assert.ok(values.output && !values.root && !values.tag, 'Publish reviewed --output without --root or --tag; build it separately first');
+			assert.ok(values.output && !values.root && !values.tag && !values.main, 'Publish reviewed --output without --root, --tag, or --main; build it separately first');
 			await publishSnapshot(path.resolve(values.output), { repository: values.repository, allowPublic: values['allow-public'] });
 		} else {
 			await buildSnapshot(values);

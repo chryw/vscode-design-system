@@ -19,9 +19,10 @@ import { workspaceRoot } from '../runtime/paths.mjs';
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	root: { type: 'string' }, 'guidance-only': { type: 'boolean', default: false },
+	main: { type: 'boolean', default: false },
 } });
 if (positionals.length !== 1 || !positionals[0] || values.root === '') {
-	throw new Error('Usage: node scripts/export.mjs <output.html> [--root <checkout>] [--guidance-only]');
+	throw new Error('Usage: node scripts/export.mjs <output.html> [--root <checkout>] [--guidance-only] [--main]');
 }
 const [output] = positionals;
 const root = path.resolve(values.root ?? workspaceRoot);
@@ -53,6 +54,7 @@ try {
 	const snapshot = {
 		createdAt: new Date().toISOString(), viewerVersion: viewer.version, branch: provenance.branch,
 		commit: provenance.commit, modified: provenance.modified, catalog: selected, topics, repository: repository.projection,
+		...(values.main ? { channel: 'main' } : {}),
 	};
 	snapshot.documents = store.documents.snapshot();
 	if (values['guidance-only']) {

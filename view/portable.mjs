@@ -32,6 +32,17 @@ const topicURL = id => {
 };
 const sourceURL = (id, anchor = '') => `https://github.com/microsoft/vscode/blob/${snapshot.commit}/${id.split('/').map(encodeURIComponent).join('/')}#${encodeURIComponent(anchor)}`;
 function createSnapshotDetails() {
+	if (snapshot.channel === 'main') {
+		const source = node('a', undefined, 'chrome-icon-button');
+		source.href = 'https://github.com/microsoft/vscode';
+		source.target = '_blank';
+		source.rel = 'noopener noreferrer';
+		source.title = 'Source repository: microsoft/vscode';
+		source.setAttribute('aria-label', 'Source repository: microsoft/vscode on GitHub (opens in a new tab)');
+		source.append(codicon('github'));
+		document.querySelector('.checkout-details').append(source);
+		return;
+	}
 	const button = node('button', undefined, 'chrome-button secondary');
 	button.id = 'snapshot-toggle';
 	button.type = 'button';
