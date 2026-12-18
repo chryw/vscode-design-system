@@ -141,6 +141,11 @@ function reloadCheckout(checkout) {
 	})().finally(() => { checkoutRefresh = undefined; });
 	return checkoutRefresh;
 }
+window.addEventListener('design-system:browse-main', () => {
+	if (switchingVersion) { return; }
+	checkoutChoice.value = 'latest';
+	checkoutForm.requestSubmit();
+}, { signal: lifetime.signal });
 checkoutForm.addEventListener('submit', async event => {
 	event.preventDefault();
 	const button = checkoutForm.querySelector('button');
@@ -396,6 +401,9 @@ async function start() {
 		}
 		if (update.kind === 'sources') {
 			for (const id of update.topics) { if (panes.has(id) && !panes.get(id).element.hidden) { void panes.get(id).reference.refresh(); } }
+		}
+		if (update.kind === 'preparation' && update.checkout === selectedCheckout) {
+			window.dispatchEvent(new CustomEvent('design-system:preparation', { detail: update.preparation }));
 		}
 		if (update.kind === 'error') { problem(new Error(update.message)); }
 	};

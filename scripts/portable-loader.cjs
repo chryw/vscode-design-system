@@ -38,7 +38,9 @@ module.exports = function (source) {
 	}
 	if (this.resourcePath.endsWith('/fixtureResourceLoader.ts')) {
 		replace(`request.open('GET', resource.toString(true), true);`,
-			`request.open('GET', globalThis.portableFixtureResources[resource.path.slice(1)] ?? (() => { throw new Error('Resource missing from snapshot: ' + resource.path); })(), true);`);
+			`const embedded = resource.scheme === 'data' ? resource.toString(true) : globalThis.portableFixtureResources[resource.path];
+			if (!embedded) { throw new Error('Resource missing from snapshot: ' + resource.path); }
+			request.open('GET', embedded, true);`);
 	}
 	if (this.resourcePath.endsWith('/view/motion.mjs')) {
 		replace('await loadStyles(content, signal);', '');

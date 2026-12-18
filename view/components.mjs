@@ -4,10 +4,83 @@
  *--------------------------------------------------------------------------------------------*/
 /* eslint-disable local/code-no-new-javascript-files -- Fixed no-build canvas modules execute directly in Node or the browser. */
 
-import { node, exampleViewer, request, variantChoices } from './ui.mjs';
+import { node, codicon, disclosureSummary, exampleViewer, request, variantChoices } from './ui.mjs';
 import { specificationUrl } from './component-specs.mjs';
 import { documentSection } from '../model/documents.mjs';
 import { documentMarkup } from './documents.mjs';
+
+const stepIcons = { pending: 'circle', running: 'loading', done: 'check', failed: 'error', cancelled: 'circle', skipped: 'circle' };
+const duration = ms => ms === undefined ? '' : ms < 60000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60000)}m ${Math.round(ms % 60000 / 1000)}s`;
+const postJSON = (route, input, signal) => request(route, {
+	method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal,
+});
+
+function preparationPanel(signal) {
+	const panel = node('div', undefined, 'worktree-preparation');
+	let outputOpen = false;
+	let revision = -1;
+	const run = input => postJSON('/api/prepare', input, signal).then(render).catch(error => {
+		if (!signal.aborted) { render({ status: 'failed', steps: [], output: '', error: error.message }); }
+	});
+	const render = state => {
+		if (signal.aborted || state.revision !== undefined && state.revision < revision) { return; }
+		revision = state.revision ?? revision;
+		const output = panel.querySelector('details');
+		if (output) { outputOpen = output.open; }
+		const restoreFocus = panel.contains(document.activeElement);
+		const running = state.status === 'running';
+		const failed = state.status === 'failed';
+		const children = [];
+		if (failed) {
+			const alert = node('p', undefined, 'worktree-preparation-error');
+			alert.setAttribute('role', 'alert');
+			alert.append(codicon('error'), node('span', state.error ?? 'Preparation failed.'));
+			children.push(alert);
+		} else {
+			children.push(node('p', running
+				? 'Preparing this worktree. Reading the book keeps working meanwhile.'
+				: 'Preparing installs its dependencies and builds the client. This can take several minutes.', 'muted'));
+		}
+		if (state.steps?.length) {
+			const list = node('ol', undefined, 'worktree-preparation-steps');
+			list.setAttribute('aria-label', 'Preparation steps');
+			for (const step of state.steps) {
+				const item = node('li');
+				item.dataset.status = step.status;
+				const label = node('span', step.label ?? step.id);
+				const time = node('span', duration(step.durationMs ?? (step.status === 'running' && step.startedAt ? Date.now() - step.startedAt : undefined)), 'muted');
+				item.append(codicon(stepIcons[step.status] ?? 'circle'), label, time);
+				item.setAttribute('aria-label', `${label.textContent}: ${step.status}`);
+				list.append(item);
+			}
+			children.push(list);
+		}
+		if (state.output) {
+			const details = node('details', undefined, 'worktree-preparation-output');
+			details.open = outputOpen || failed && !output;
+			details.append(disclosureSummary(node('span', 'Output')), node('pre', state.output));
+			children.push(details);
+		}
+		const actions = node('div', undefined, 'worktree-preparation-actions');
+		const primary = node('button', running ? 'Cancel' : failed || state.status === 'cancelled' ? 'Try again' : 'Prepare this worktree', running ? 'chrome-button secondary' : 'chrome-button');
+		primary.type = 'button';
+		primary.addEventListener('click', () => { void run(running ? { cancel: true } : {}); });
+		actions.append(primary);
+		if (!running) {
+			const main = node('button', 'Browse main instead', 'chrome-button secondary');
+			main.type = 'button';
+			main.addEventListener('click', () => window.dispatchEvent(new CustomEvent('design-system:browse-main')));
+			actions.append(main);
+		}
+		children.push(actions);
+		panel.replaceChildren(...children);
+		panel.setAttribute('aria-busy', String(running));
+		const pre = panel.querySelector('pre');
+		if (pre) { pre.scrollTop = pre.scrollHeight; }
+		if (restoreFocus) { panel.querySelector('.worktree-preparation-actions button')?.focus({ preventScroll: true }); }
+	};
+	return { panel, render };
+}
 
 export async function renderFixturePreview(content, control, fixtureId, signal, onView, { id = 'component-example', heading = 'h2', compact = false, variantLabel = 'Variant', previewLabel, preferredTheme, showVariants = true, pauseWhenHidden = false, mapVisibilityInput, actionsHost, contentSized = true, fillWidth = false, lazy = false, input = {}, onStatus, onMessage } = {}) {
 	const example = node('section', undefined, heading ? 'control-stage article-section reference-example' : 'control-stage');
@@ -53,6 +126,7 @@ export async function renderFixturePreview(content, control, fixtureId, signal, 
 		if (!actionsHost) { example.append(actions); }
 	}
 	if (actionsHost) { actionsHost.append(actions); }
+	let preparation;
 	let catalog;
 	let selected;
 	let timeout;
@@ -167,6 +241,23 @@ export async function renderFixturePreview(content, control, fixtureId, signal, 
 				message('source-only', next.reason);
 				return;
 			}
+			if (next.availability === 'unprepared') {
+				if (viewer) { viewer.hidden = true; }
+				message('unprepared', next.reason);
+				if (!preparation) {
+					preparation = preparationPanel(signal);
+					status.after(preparation.panel);
+					window.addEventListener('design-system:preparation', event => {
+						if (!preparation) { return; }
+						preparation.render(event.detail);
+						if (event.detail.status === 'done') { void connect(true).catch(error => { if (!signal.aborted) { unavailable(error); } }); }
+					}, { signal });
+				}
+				preparation.render(next.preparation);
+				return;
+			}
+			preparation?.panel.remove();
+			preparation = undefined;
 			if (viewer) { viewer.hidden = false; }
 			catalog = next;
 			const variants = catalog.controls.find(item => item.id === control.id)?.variants ?? [];

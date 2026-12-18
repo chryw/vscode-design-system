@@ -21,9 +21,9 @@ The design guidance landed in `main` with [microsoft/vscode#350445](https://gith
 
 ## Component APIs and live examples
 
-The source readers use the session workspace's `js-yaml` and TypeScript tooling to parse saved files without executing the selected source checkout. If the session's VS Code checkout is not prepared, run its normal `pnpm install`. Use that checkout's `.nvmrc` and the pnpm version pinned in `package.json`.
+Reading needs no setup in a new worktree. The source readers parse saved files with `js-yaml` and TypeScript from the session worktree, or from its repository's main checkout when the worktree has no dependencies yet. They never execute the selected source checkout. If neither has dependencies, the canvas names the missing tool; run `pnpm install` in the main checkout to restore it.
 
-Remote content versions need no dependency installation or build. For live examples, select a prepared local docs checkout, run its `pnpm install` and `pnpm run build-fast --client-only`, and reuse its Component Explorer. Live examples never borrow another branch's dependencies or build output. Missing prerequisites are reported rather than replaced with examples from a different branch.
+Live examples run from the session worktree's own build. In a worktree that is missing its dependencies or its client build, each example offers **Prepare this worktree**, which runs `pnpm install` and `pnpm run build-fast --client-only` there and shows progress, output, and cancellation. Agents can start or cancel the same steps with the `prepare_worktree` canvas action. Preparation and live examples run with a Node.js release that satisfies the checkout's `.nvmrc`: the one on `PATH` when it matches, otherwise a matching fnm or nvm installation. If none is installed, preparation names the version to install. Remote content versions need no dependency installation or build. Live examples never borrow another branch's dependencies or build output.
 
 Remote versions show a source-only notice in place of live previews; guidance and source-derived APIs remain available. A specification without a fixture binding states that no live example is defined.
 

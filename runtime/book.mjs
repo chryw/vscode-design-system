@@ -3,11 +3,10 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 /* eslint-disable local/code-no-new-javascript-files -- No-build canvas runtime. */
-import { createRequire } from 'node:module';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { validateBook as validateCatalogBook } from '../model/catalog.mjs';
-import { contained, workspaceRoot } from './paths.mjs';
+import { contained, sessionTool, workspaceRoot } from './paths.mjs';
 import { authoredDocumentSources, basicBook } from '../adapters/vscode/basic-book.mjs';
 import { componentMetadata, specTopicId } from '../model/components.mjs';
 import { withTopicPresentation } from '../adapters/vscode/topics.mjs';
@@ -38,7 +37,7 @@ function readSpecMetadata(root, file, expectedKind) {
 export function parseSpecMetadata(text, file, expectedKind) {
 	const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
 	if (!match || Buffer.byteLength(match[1]) > 64 * 1024) { throw new Error(`${file}: missing or oversized YAML front matter`); }
-	const { load } = createRequire(path.join(workspaceRoot, 'package.json'))('js-yaml');
+	const { load } = sessionTool('js-yaml');
 	const authored = load(match[1]);
 	const id = authored?.id ?? path.posix.basename(file, '.design.md');
 	const metadata = authored && typeof authored === 'object' && !Array.isArray(authored) ? withTopicPresentation(authored, id) : authored;

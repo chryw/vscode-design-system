@@ -15,7 +15,7 @@ import { fixtureFilesFor } from '../adapters/vscode/fixtures.mjs';
 import { curateFixtures } from '../model/components.mjs';
 import { DocumentError, documentView, resolveDocumentReference, selectDocuments } from '../model/documents.mjs';
 import { defaultView } from '../runtime/view-state.mjs';
-import { workspaceRoot } from '../runtime/paths.mjs';
+import { sessionToolPath, workspaceRoot } from '../runtime/paths.mjs';
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	root: { type: 'string' }, 'guidance-only': { type: 'boolean', default: false },
@@ -88,6 +88,7 @@ try {
 	const fixtureEntry = path.join(scratch, 'fixtures.mjs');
 	await writeFile(fixtureEntry, `
 		import { ExplorerApp } from ${JSON.stringify(path.join(root, 'node_modules/@vscode/component-explorer/dist/viewer.js'))};
+		import ${JSON.stringify(path.join(root, 'src/vs/base/browser/ui/codicons/codiconStyles.ts'))};
 		${fixtureFiles.map((file, index) => `import * as fixture${index} from ${JSON.stringify(path.join(root, file))};`).join('\n')}
 		new ExplorerApp(document.getElementById('root'), { loadFixtures: async () => ({
 			${fixtureFiles.map((file, index) => `${JSON.stringify(`./${file}`)}: fixture${index}`).join(',\n')}
@@ -96,7 +97,10 @@ try {
 	async function bundle(name, entry, portable = false) {
 		const config = {
 			...base, mode: 'production', entry: { [name]: entry }, devtool: false, devServer: undefined,
-			output: { path: path.join(scratch, name), filename: 'app.js', publicPath: '', clean: true },
+			output: {
+				path: path.join(scratch, name), filename: 'app.js', publicPath: '', clean: true,
+				assetModuleFilename: 'snapshot-resource/[contenthash][ext]',
+			},
 			plugins: [new rspack.optimize.LimitChunkCountPlugin({ maxChunks: 1 })],
 			optimization: { minimize: true, splitChunks: false, moduleIds: 'deterministic' },
 			module: { rules: [
@@ -119,17 +123,29 @@ try {
 			});
 		});
 		const files = await readdir(config.output.path);
-		if (files.some(file => !['app.js', 'app.css'].includes(file))) { throw new Error(`Unexpected external bundle assets: ${files.join(', ')}`); }
+		if (files.some(file => !['app.js', 'app.css'].includes(file) && (portable || file !== 'snapshot-resource'))) {
+			throw new Error(`Unexpected external bundle assets: ${files.join(', ')}`);
+		}
+		const resources = {};
+		if (files.includes('snapshot-resource')) {
+			const folder = path.join(config.output.path, 'snapshot-resource');
+			for (const file of await readdir(folder)) {
+				if (!/^[\da-f]+\.(json|tmLanguage|wasm)$/.test(file)) { throw new Error(`Unexpected fixture resource: ${file}`); }
+				const content = await readFile(path.join(folder, file));
+				resources[`snapshot-resource/${file}`] = `data:${file.endsWith('.wasm') ? 'application/wasm' : 'text/plain'};base64,${content.toString('base64')}`;
+			}
+		}
 		return { js: await readFile(path.join(config.output.path, 'app.js'), 'utf8'),
-			css: files.includes('app.css') ? await readFile(path.join(config.output.path, 'app.css'), 'utf8') : '' };
+			css: files.includes('app.css') ? await readFile(path.join(config.output.path, 'app.css'), 'utf8') : '', resources };
 	}
 	const fixture = await bundle('fixtures', fixtureEntry);
 	const syntaxSources = await readFile(path.join(root, 'src/vs/workbench/test/browser/componentFixtures/fixtureSyntaxHighlighting.ts'), 'utf8');
-	const resourcePaths = ['node_modules/vscode-oniguruma/release/onig.wasm', ...[...syntaxSources.matchAll(/path: '(extensions\/[^']+)'/g)].map(match => match[1])];
+	const resourcePaths = [...syntaxSources.matchAll(/path: '(extensions\/[^']+)'/g)].map(match => match[1]);
+	if (resourcePaths.length) { resourcePaths.push('node_modules/vscode-oniguruma/release/onig.wasm'); }
 	const resources = {};
 	for (const file of resourcePaths) {
 		const content = await readFile(path.join(root, file));
-		resources[file] = `data:${file.endsWith('.wasm') ? 'application/wasm' : 'text/plain'};base64,${content.toString('base64')}`;
+		resources[`/${file}`] = `data:${file.endsWith('.wasm') ? 'application/wasm' : 'text/plain'};base64,${content.toString('base64')}`;
 	}
 	const iconThemes = {};
 	for (const relative of ['extensions/theme-seti/icons/vs-seti-icon-theme.json', 'extensions/theme-defaults/fileicons/vs_minimal-icon-theme.json']) {
@@ -144,6 +160,9 @@ try {
 	}
 	const fixtureBootstrap = `
 		globalThis.portableFixtureResources = ${safeJSON(resources)};
+		for (const [file, data] of Object.entries(${safeJSON(fixture.resources)})) {
+			globalThis.portableFixtureResources[decodeURIComponent(new URL(file, document.baseURI).pathname)] = data;
+		}
 		const nativeFetch = globalThis.fetch;
 		const iconThemes = ${safeJSON(iconThemes)};
 		globalThis.fetch = (input, options) => {
@@ -169,7 +188,7 @@ try {
 	const portable = await bundle('reference', path.join(assets, 'portable.mjs'), true);
 	const markedLicense = await readFile(new URL('../model/marked.license.txt', import.meta.url), 'utf8');
 	let css = (await Promise.all(['canvas.css', 'shell.css', 'book-navigation.css', 'motion.css'].map(file => readFile(path.join(assets, file), 'utf8')))).join('\n');
-	const font = await readFile(path.join(workspaceRoot, 'node_modules/@vscode/codicons/dist/codicon.ttf'));
+	const font = await readFile(sessionToolPath('@vscode/codicons/dist/codicon.ttf'));
 	css = css.replace('/codicon.ttf', `data:font/ttf;base64,${font.toString('base64')}`);
 	for (const content of [JSON.stringify(snapshot), fixtureHTML, portable.js, css]) {
 		if (content.includes(root) || content.includes(scratch)) { throw new Error('Export contains a machine-local source path'); }

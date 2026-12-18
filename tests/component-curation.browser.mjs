@@ -29,7 +29,7 @@ test('shared-source component articles retain APIs and explain live-example prer
 		await expect(article.locator('.topic-content')).toHaveAttribute('data-topic-state', 'ready');
 		await expect(article.locator('.component-api-table')).toContainText('onDidClick');
 		await expect(article.locator('.control-stage')).toHaveAttribute('data-preview-state', 'source-only');
-		await expect(article.locator('.preview-status')).toContainText('Select a prepared local checkout');
+		await expect(article.locator('.preview-status')).toContainText('Switch to This session');
 		await expect(article.locator('.preview-status')).toHaveAttribute('role', 'status');
 		await expect(article.locator('.reference-viewer')).toBeHidden();
 		await expect(article.locator('iframe')).toBeHidden();

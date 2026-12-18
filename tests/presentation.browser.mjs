@@ -892,6 +892,7 @@ test('chapters keep a readable hierarchy and a stable left edge at every article
 				await last.focus();
 				await page.keyboard.press('Enter');
 				await expect(article.locator(`[id="${anchor}"]`)).toBeFocused();
+				await expect.poll(() => panel.view.anchor).toBe(decodeURIComponent(anchor));
 			}
 			if (id.startsWith('component-') && await article.locator('#component-usage').count()) {
 				await expect(article.locator('.article-outline a')).toHaveText(['Usage', 'Preview', 'Accessibility', 'API']);
@@ -1103,7 +1104,11 @@ test('reader-facing articles share useful navigation and omit audit scaffolding'
 				assert.deepEqual(await article.locator('.motion-doc > section').evaluateAll(sections => sections.map(section => section.id)),
 					data.motionDocumentation.page.sections.map(section => `motion-${section.id}`));
 			}
-			if (id === 'content') {
+			if (id === 'content' && data.genericGuidance) {
+				const source = parseDocument(readFileSync(path.join(root, data.authored.markdownSource), 'utf8'));
+				assert.deepEqual(majorHeadings, source.headings.filter(heading => heading.level === 2 && heading.title !== 'Introduction')
+					.map(heading => heading.title));
+			} else if (id === 'content') {
 				const priorities = [/UI labels/i, /Strings/i, /Localization/i];
 				const ranks = majorHeadings.map(title => priorities.findIndex(pattern => pattern.test(title)));
 				assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b), id);

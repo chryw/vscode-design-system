@@ -33,7 +33,7 @@ node scripts/release-snapshot.mjs \
   --output /tmp/design-system-snapshot
 ```
 
-The build validates the book, exports it, and opens every chapter in Chromium. Inspect `design-system.html` and its embedded content before sharing. Release builds include only documents referenced as chapter guidance; review that selection for unpublished or confidential material.
+The build validates the book, embeds fixture resources such as syntax grammars and the Codicon font in the HTML, and opens every chapter in Chromium. Inspect `design-system.html` and its embedded content before sharing. Release builds include only documents referenced as chapter guidance; review that selection for unpublished or confidential material.
 
 The toolbar's **Snapshot details** popup shows the viewer version, capture date, source checkout branch and base revision, and whether saved working changes are included. It replaces the introductory snapshot notice. Narrow layouts keep a compact chevron button; snapshots have no checkout-switching or Refresh action.
 

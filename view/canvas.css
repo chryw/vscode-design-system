@@ -168,6 +168,19 @@ pre { white-space: pre-wrap; tab-size: 4; }
 .component-preview { display: block; width: 100%; min-height: 240px; border: 0; background: var(--recessed); }
 .preview-host { overflow: hidden; border: 1px solid var(--line); border-radius: var(--inner-radius); }
 .preview-status { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.worktree-preparation { display: grid; gap: 12px; margin-top: 12px; padding: 16px; border: 1px solid var(--line); border-radius: var(--inner-radius); }
+.worktree-preparation p { margin: 0; }
+.worktree-preparation-error { display: flex; gap: 8px; color: var(--vscode-errorForeground, var(--ink)); overflow-wrap: anywhere; }
+.worktree-preparation-error .chrome-icon { margin-top: 2px; }
+.worktree-preparation-steps { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.worktree-preparation-steps li { display: flex; align-items: center; gap: 8px; }
+.worktree-preparation-steps li[data-status="pending"], .worktree-preparation-steps li[data-status="cancelled"], .worktree-preparation-steps li[data-status="skipped"] { color: var(--muted); }
+.worktree-preparation-steps li[data-status="failed"] .chrome-icon { color: var(--vscode-errorForeground, var(--ink)); }
+.worktree-preparation-steps li[data-status="running"] .chrome-icon { animation: worktree-preparation-spin 1s linear infinite; }
+.worktree-preparation-output pre { max-height: 200px; margin: 8px 0 0; padding: 8px; overflow: auto; background: var(--recessed); border-radius: var(--inner-radius); white-space: pre-wrap; }
+.worktree-preparation-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@keyframes worktree-preparation-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .worktree-preparation-steps li[data-status="running"] .chrome-icon { animation: none; } }
 .scope p { margin-top: 12px; overflow-wrap: anywhere; }
 .theme-accent-example { display: flex; align-items: center; gap: 8px; font-size: 11px; }
 .theme-accent-swatch { display: inline-block; width: 16px; height: 16px; border-radius: var(--control-radius); border: 1px solid currentColor; }

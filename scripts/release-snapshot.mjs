@@ -80,6 +80,17 @@ async function checkRendering(file, root) {
 			await page.waitForFunction(() => !document.querySelector('[data-preview-state="connecting"], [data-preview-state="loading"]'), undefined, { timeout: 30000 });
 			assert.deepEqual(await article.locator('[data-preview-state="unavailable"]').allTextContents(), [], `${topic}: example unavailable`);
 			await page.evaluate(async () => { await document.fonts.ready; await Promise.all([...document.images].map(image => image.decode())); });
+			for (const frame of page.frames().slice(1)) {
+				assert.equal(await frame.evaluate(async () => {
+					const hasGlyph = [...document.querySelectorAll('.codicon')].some(icon => {
+						const glyph = getComputedStyle(icon, '::before');
+						return icon.getClientRects().length && glyph.content !== 'none' && glyph.content !== 'normal' && glyph.content !== '""';
+					});
+					if (!hasGlyph) { return true; }
+					await document.fonts.ready;
+					return [...document.fonts].some(font => font.family === 'codicon' && font.status === 'loaded');
+				}), true, `${topic}: embedded Codicon font did not load`);
+			}
 			assert.deepEqual(errors, [], `${topic}: browser errors`);
 			console.log(`Checked ${topic}`);
 		}

@@ -7,7 +7,8 @@ import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createReferenceModel } from './reference-model.mjs';
 import { readProvenance } from './provenance.mjs';
-import { contained, workspaceRoot } from '../../runtime/paths.mjs';
+import { contained, sessionToolPath } from '../../runtime/paths.mjs';
+import { liveExamplesPrepared, prepareWorktree } from './preparation.mjs';
 import { documentView } from '../../model/documents.mjs';
 import { createTopicResources } from './topic-resources.mjs';
 import { exampleControls } from '../../model/components.mjs';
@@ -44,6 +45,8 @@ export const vscodeAdapter = {
 	readTopic: (...args) => readTopic(...args),
 	readProvenance,
 	loadFixtureCatalog: async (...args) => (await import('./fixtures.mjs')).loadFixtureCatalog(...args),
+	liveExamplesPrepared,
+	prepareWorktree,
 };
 
 const loaders = {
@@ -78,7 +81,7 @@ export async function readTopic(store, id, settings) {
 		typography: { tokens: [], families: [] }, elevation: { cssShadows: [], shadowUsage: [] },
 		documents: {}, controls: [], theme: { id: settings.theme }, chain: [],
 		view: { section, controlId: entry.controlId ?? '', ...settings }, controlGaps: [],
-		codiconFontAvailable: existsSync(path.join(workspaceRoot, 'node_modules/@vscode/codicons/dist/codicon.ttf')),
+		codiconFontAvailable: existsSync(sessionToolPath('@vscode/codicons/dist/codicon.ttf')),
 	};
 	const authored = projection.mode === 'authored';
 	const specification = authored && projection.designSpecs.find(spec => spec.id === (section === 'components' ? entry.controlId : section));

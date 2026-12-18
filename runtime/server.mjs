@@ -9,7 +9,7 @@ import path from 'node:path';
 import { readRepository, repositoryDirectoryFor } from '../adapters/vscode/repository.mjs';
 import { vscodeAdapter } from '../adapters/vscode/readers.mjs';
 import { TopicStore, canonicalRoot, contained } from './store.mjs';
-import { packageRoot, viewRoot, workspaceRoot } from './paths.mjs';
+import { packageRoot, sessionToolPath, viewRoot } from './paths.mjs';
 import { bookTitle, contentAssets, readBook } from './book.mjs';
 import { defaultView, validateState, validateViewPatch } from './view-state.mjs';
 import { StateStorageError } from './state-storage.mjs';
@@ -17,6 +17,7 @@ import { DocumentError, documentExcerpt } from '../model/documents.mjs';
 import { writeViewURL } from '../model/view-state.mjs';
 import { checkoutRevision } from '../adapters/vscode/checkouts.mjs';
 import { ContentVersions } from '../adapters/vscode/content-versions.mjs';
+import { idlePreparation } from '../adapters/vscode/preparation.mjs';
 
 const assets = new Set([
 	'index.html', 'canvas.css', 'shell.css', 'shell.mjs', 'context.mjs', 'book-navigation.mjs', 'book-navigation.css', 'reference.mjs', 'ui.mjs', 'navigation-model.mjs',
@@ -57,6 +58,11 @@ export async function createExplorer(root, options = {}) {
 	let fixtureGeneration = 0;
 	let fixtureHealth;
 	let fixtureRequests = 0;
+	let preparation = { state: { ...idlePreparation(), revision: 0 } };
+	let preparationTimer;
+	// Clients render only newer states, because POST responses and event-stream updates can arrive out of order.
+	let preparationRevision = 0;
+	const localVersion = () => !['latest', 'shared'].includes(contentVersion.selection.kind);
 	const invalidateFixtures = () => {
 		fixtureGeneration++;
 		fixtureCatalog = undefined;
@@ -81,6 +87,36 @@ export async function createExplorer(root, options = {}) {
 		...options.storeOptions,
 	});
 	let store = createStore(canonical, repository, roots.book);
+	const publishPreparation = () => {
+		preparationTimer = undefined;
+		broadcast({ kind: 'preparation', checkout: preparation.root, preparation: preparation.state });
+	};
+	const updatePreparation = (target, next) => {
+		if (preparation !== target) { return; }
+		target.state = { ...next, revision: ++preparationRevision };
+		if (next.status !== 'running') { clearTimeout(preparationTimer); publishPreparation(); return; }
+		preparationTimer ??= setTimeout(publishPreparation, 250);
+	};
+	const prepare = (input = {}) => {
+		if (closed) { throw new Error('Design system stopped'); }
+		if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => key !== 'cancel')
+			|| input.cancel !== undefined && typeof input.cancel !== 'boolean') { throw new Error('Invalid preparation request'); }
+		if (input.cancel) { preparation.controller?.abort(); return preparation.state; }
+		if (!localVersion()) { throw new Error('Only a local worktree can be prepared. Select this session to prepare it.'); }
+		if (!adapter.prepareWorktree) { throw new Error('This checkout has no preparation steps'); }
+		if (preparation.state.status === 'running') { return preparation.state; }
+		const root = canonical;
+		const target = { root, controller: new AbortController(), state: { ...idlePreparation(), status: 'running', revision: ++preparationRevision } };
+		preparation = target;
+		const signal = AbortSignal.any([lifetime.signal, target.controller.signal]);
+		void adapter.prepareWorktree(root, { signal, onUpdate: next => updatePreparation(target, next) }).then(result => {
+			if (preparation !== target || closed || result.status !== 'done') { return; }
+			invalidateFixtures();
+			broadcast({ kind: 'sources', topics: visibleTopicIds(scope).filter(id => getTopic(id).fixture) });
+		}, error => updatePreparation(target, { ...target.state, status: 'failed', error: error.message }));
+		publishPreparation();
+		return target.state;
+	};
 	let revision;
 	let checkoutTimer;
 	const view = id => {
@@ -188,6 +224,12 @@ export async function createExplorer(root, options = {}) {
 		catch (error) { nextStore.close(); throw error; }
 		fixtureController?.abort();
 		invalidateFixtures();
+		if (nextRoot !== canonical) {
+			preparation.controller?.abort();
+			preparation = { state: { ...idlePreparation(), revision: ++preparationRevision } };
+			clearTimeout(preparationTimer);
+			preparationTimer = undefined;
+		}
 		fixtureSourceTreeId = undefined;
 		staleFixtureSourceTreeId = undefined;
 		store.close();
@@ -229,7 +271,8 @@ export async function createExplorer(root, options = {}) {
 			return url.href;
 		},
 		get view() { return view(scope.active); }, get state() { return state(); },
-		setScope, setView, selectCheckout, selectContentVersion,
+		setScope, setView, selectCheckout, selectContentVersion, prepare,
+		get preparation() { return preparation.state; },
 		async inspectTopic(id = scope.active, details = false) {
 			id = getTopic(id).id;
 			const envelope = await read(id);
@@ -244,6 +287,7 @@ export async function createExplorer(root, options = {}) {
 			closed = true;
 			clearInterval(checkoutTimer);
 			lifetime.abort();
+			clearTimeout(preparationTimer);
 			fixtureController?.abort();
 			store.close();
 			for (const client of clients) { client.end(); }
@@ -282,6 +326,7 @@ export async function createExplorer(root, options = {}) {
 					if (url.pathname === '/api/refresh') { json(input.topics ? await refreshTopics(input.topics) : await panel.refreshTopic(input.topic)); return; }
 					if (url.pathname === '/api/checkout') { json(selectCheckout(input)); return; }
 					if (url.pathname === '/api/content-version') { json(await selectContentVersion(input)); return; }
+					if (url.pathname === '/api/prepare') { json(prepare(input)); return; }
 				} catch (error) { send(error instanceof StateStorageError ? 503 : 400, 'text/plain', error.message); return; }
 				send(404, 'text/plain', 'Unknown action'); return;
 			}
@@ -329,6 +374,7 @@ export async function createExplorer(root, options = {}) {
 				return;
 			}
 			if (url.pathname === '/api/state') { json(state()); return; }
+			if (url.pathname === '/api/preparation') { json(preparation.state); return; }
 			if (url.pathname === '/api/metrics') { json({ ...store.metrics, groups: [...store.groups.keys()], watchedDirectories: store.watches.size, fixtureRequests }); return; }
 			if (url.pathname === '/api/topic') {
 				const id = url.searchParams.get('id') ?? scope.active;
@@ -346,7 +392,17 @@ export async function createExplorer(root, options = {}) {
 				if (['latest', 'shared'].includes(contentVersion.selection.kind)) {
 					json({
 						availability: 'source-only',
-						reason: 'This content version is a source-only checkout. Select a prepared local checkout for live examples.',
+						reason: 'This content version is source only. Switch to This session to run live examples.',
+						controls: [],
+					});
+					return;
+				}
+				// An interrupted preparation keeps its retry visible even when dependencies were installed before the build failed.
+				if (['running', 'failed', 'cancelled'].includes(preparation.state.status) || adapter.liveExamplesPrepared?.(canonical) === false) {
+					json({
+						availability: 'unprepared',
+						reason: 'Live examples run from this worktree\u2019s own build, which isn\u2019t ready yet.',
+						preparation: preparation.state,
 						controls: [],
 					});
 					return;
@@ -413,8 +469,7 @@ export async function createExplorer(root, options = {}) {
 				return;
 			}
 			if (url.pathname === '/codicon.ttf') {
-				// Viewer assets use the session toolchain, not dependencies in a selected source checkout.
-				const file = path.join(workspaceRoot, 'node_modules/@vscode/codicons/dist/codicon.ttf');
+				const file = sessionToolPath('@vscode/codicons/dist/codicon.ttf');
 				send(200, 'font/ttf', readFileSync(file)); return;
 			}
 			const asset = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);

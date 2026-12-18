@@ -7,8 +7,9 @@ import assert from 'node:assert/strict';
 import { workspaceRoot } from '../runtime/paths.mjs';
 import test from 'node:test';
 import { catalog, getTopic, validateScope } from './repository-helpers.mjs';
-import { cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, renameSync, statSync, readdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, realpathSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, renameSync, statSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
 import { TopicStore, contained } from '../runtime/store.mjs';
@@ -25,6 +26,7 @@ import { defaultView, validateState } from '../runtime/view-state.mjs';
 import { readRepository } from '../adapters/vscode/repository.mjs';
 import { hasRichMotion } from './motion-helpers.mjs';
 import { vscodeAdapter } from '../adapters/vscode/readers.mjs';
+import { checkoutNode, liveExamplesPrepared, prepareWorktree } from '../adapters/vscode/preparation.mjs';
 import { createBrowserHost } from './explorer-browser-host.mjs';
 
 const root = workspaceRoot;
@@ -148,9 +150,156 @@ test('shared source previews report their prerequisite without starting a compon
 		const result = await response.json();
 		assert.deepEqual({
 			status: response.status, availability: result.availability,
-			message: result.reason.includes('prepared local checkout'), controls: result.controls, discoveries,
+			message: result.reason.includes('Switch to This session'), controls: result.controls, discoveries,
 		}, { status: 200, availability: 'source-only', message: true, controls: [], discoveries: 0 });
 	} finally { await panel.close(); }
+});
+
+test('an unprepared local worktree offers preparation and discovers live examples after it succeeds', async () => {
+	let prepared = false;
+	let discoveries = 0;
+	let finish;
+	const adapter = {
+		...vscodeAdapter,
+		liveExamplesPrepared: () => prepared,
+		prepareWorktree: (_root, { onUpdate }) => new Promise(resolve => {
+			finish = status => {
+				prepared = true;
+				const state = { status, steps: [], output: 'built' };
+				onUpdate(state);
+				resolve(state);
+			};
+		}),
+		loadFixtureCatalog: async () => { discoveries++; throw new Error('Discovery started'); },
+	};
+	const panel = await createExplorer(root, { scope: { topics: ['component-button'] }, adapter, watchCheckout: false });
+	try {
+		const origin = new URL(panel.url).origin;
+		const fixtures = async () => (await fetch(`${origin}/api/fixtures`)).json();
+		const start = async () => (await fetch(`${origin}/api/prepare`, {
+			method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: '{}',
+		})).json();
+		const before = await fixtures();
+		const started = await start();
+		const during = await fixtures();
+		// Dependencies installed before the build failed, so the retry must stay offered.
+		finish('failed');
+		const failed = await fixtures();
+		await start();
+		finish('done');
+		await new Promise(resolve => setImmediate(resolve));
+		await fetch(`${origin}/api/fixtures`);
+		assert.deepEqual({
+			before: [before.availability, before.preparation.status, before.controls], started: started.status,
+			during: [during.availability, during.preparation.status], failed: [failed.availability, failed.preparation.status],
+			ordered: before.preparation.revision < started.revision && started.revision < failed.preparation.revision,
+			after: panel.preparation.status, discoveries,
+		}, {
+			before: ['unprepared', 'idle', []], started: 'running', during: ['unprepared', 'running'], failed: ['unprepared', 'failed'],
+			ordered: true, after: 'done', discoveries: 1,
+		});
+	} finally { await panel.close(); }
+});
+
+test('a worktree with dependencies installed but no client build still needs preparation', t => {
+	const directory = realpathSync(mkdtempSync(path.join(tmpdir(), 'design-prepared-')));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	const create = file => { mkdirSync(path.dirname(path.join(directory, file)), { recursive: true }); writeFileSync(path.join(directory, file), ''); };
+	create('node_modules/@vscode/component-explorer-cli/dist/index.js');
+	const installed = liveExamplesPrepared(directory);
+	create('out/main.js');
+	create('src/vs/base/browser/ui/codicons/codicon/codicon.ttf');
+	assert.deepEqual({ installed, built: liveExamplesPrepared(directory) }, { installed: false, built: true });
+});
+
+test('preparation runs the checkout tools with a Node.js release that satisfies its .nvmrc', { skip: process.platform === 'win32' }, async t => {
+	const directory = realpathSync(mkdtempSync(path.join(tmpdir(), 'design-node-')));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	const fakeNode = (bin, version) => {
+		mkdirSync(bin, { recursive: true });
+		writeFileSync(path.join(bin, 'node'), `#!/bin/sh\necho ${version}\n`, { mode: 0o755 });
+		return bin;
+	};
+	const defaultBin = fakeNode(path.join(directory, 'default'), 'v20.4.0');
+	const versions = path.join(directory, 'home/.local/share/fnm/node-versions');
+	const pinned = fakeNode(path.join(versions, 'v20.5.1/installation/bin'), 'v20.5.1');
+	fakeNode(path.join(versions, 'v22.0.0/installation/bin'), 'v22.0.0');
+	const checkout = path.join(directory, 'checkout');
+	mkdirSync(checkout);
+	const env = { PATH: [defaultBin, '/usr/bin', '/bin'].join(path.delimiter) };
+	const select = pin => { writeFileSync(path.join(checkout, '.nvmrc'), pin); return checkoutNode(checkout, env, { home: path.join(directory, 'home') }); };
+	const selected = select('v20.5.1\n');
+	const current = select('20.4.0');
+	const missing = select('21.0.0');
+	writeFileSync(path.join(checkout, '.nvmrc'), '21.0.0');
+	const failed = await prepareWorktree(checkout, { env, home: path.join(directory, 'home'), command: path.join(directory, 'never-run') });
+	assert.deepEqual({
+		selected: selected.env.PATH.split(path.delimiter)[0], current: current.env === env, missing: missing.missing,
+		failed: [failed.status, failed.steps.map(step => step.status), /Node\.js v21\.0\.0/.test(failed.error), failed.output],
+	}, {
+		selected: pinned, current: true, missing: 'v21.0.0', failed: ['failed', ['failed', 'skipped'], true, ''],
+	});
+});
+
+test('worktree preparation reports failed and cancelled steps without running later ones', async t => {
+	const directory = realpathSync(mkdtempSync(path.join(tmpdir(), 'design-prepare-')));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	const command = path.join(directory, 'package-manager.mjs');
+	const grandchild = path.join(directory, 'grandchild.pid');
+	writeFileSync(command, `#!${process.execPath}
+import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+if (process.argv[2] === 'install') { console.log('installed'); }
+else if (process.env.FAIL) { console.error('build broke'); process.exit(3); }
+else {
+	const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
+	writeFileSync(${JSON.stringify(grandchild)}, String(child.pid));
+	console.log('building');
+	setTimeout(() => {}, 60000);
+}
+`, { mode: 0o755 });
+	const failed = await prepareWorktree(directory, { command, env: { ...process.env, FAIL: '1' } });
+	const controller = new AbortController();
+	const cancelled = await prepareWorktree(directory, {
+		command, signal: controller.signal, onUpdate: state => { if (state.output.includes('building')) { controller.abort(); } },
+	});
+	const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+	const pid = Number(readFileSync(grandchild, 'utf8'));
+	for (let attempt = 0; attempt < 50 && alive(pid); attempt++) { await new Promise(resolve => setTimeout(resolve, 20)); }
+	const summary = state => [state.status, state.steps.map(step => step.status)];
+	assert.deepEqual({
+		failed: summary(failed), output: /installed[\s\S]*build broke/.test(failed.output), error: failed.error.includes('exit code 3'),
+		cancelled: summary(cancelled), grandchildStopped: !alive(pid),
+	}, {
+		failed: ['failed', ['done', 'failed']], output: true, error: true,
+		cancelled: ['cancelled', ['done', 'cancelled']], grandchildStopped: true,
+	});
+});
+
+test('reading tools come from the repository main checkout when a worktree has none', async t => {
+	const directory = realpathSync(mkdtempSync(path.join(tmpdir(), 'design-tools-')));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	const main = path.join(directory, 'main');
+	const git = (...args) => execFileSync('git', args, { cwd: main, stdio: 'ignore' });
+	mkdirSync(path.join(main, 'node_modules/reader-tool'), { recursive: true });
+	writeFileSync(path.join(main, 'package.json'), JSON.stringify({ name: 'product' }));
+	writeFileSync(path.join(main, '.gitignore'), 'node_modules\n');
+	writeFileSync(path.join(main, 'node_modules/reader-tool/package.json'), JSON.stringify({ name: 'reader-tool', main: 'index.js' }));
+	writeFileSync(path.join(main, 'node_modules/reader-tool/index.js'), 'module.exports = "from main";');
+	git('init', '-q');
+	git('add', '.');
+	git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'init');
+	git('worktree', 'add', '-q', path.join(directory, 'worktree'));
+	const read = cwd => {
+		try {
+			return execFileSync(process.execPath, ['--input-type=module', '-e',
+				`import { sessionTool } from ${JSON.stringify(new URL('../runtime/paths.mjs', import.meta.url).href)}; try { console.log(sessionTool('reader-tool')); } catch (error) { console.log(error.sessionToolUnavailable ? 'unavailable' : error.message); }`],
+			{ cwd, encoding: 'utf8' }).trim();
+		} catch (error) { return error.message; }
+	};
+	const worktree = read(path.join(directory, 'worktree'));
+	writeFileSync(path.join(directory, 'worktree/package.json'), JSON.stringify({ name: 'another-product' }));
+	assert.deepEqual({ worktree, unrelated: read(path.join(directory, 'worktree')) }, { worktree: 'from main', unrelated: 'unavailable' });
 });
 
 test('catalog and scope validation are metadata-only, bounded and exact', async () => {

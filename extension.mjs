@@ -55,6 +55,12 @@ await joinSession({
 			{ name: 'select_checkout', description: 'Browse another local VS Code checkout or worktree in this canvas without switching its Git branch.',
 				inputSchema: { type: 'object', additionalProperties: false, required: ['root'], properties: { root: { type: 'string', maxLength: 4096 } } },
 				handler: guarded(({ instanceId, input }) => runtime.required(instanceId).selectCheckout(input)) },
+			{ name: 'prepare_worktree', description: 'Install and build the selected local worktree so its live examples can run. Returns immediately with progress; call again to read status, or pass cancel to stop.',
+				inputSchema: { type: 'object', additionalProperties: false, properties: { cancel: { type: 'boolean' } } },
+				handler: guarded(({ instanceId, input }) => {
+					const { output, ...status } = runtime.required(instanceId).prepare(input ?? {});
+					return { ...status, output: output.slice(-2000) };
+				}) },
 			{ name: 'list_topics', description: 'List compact topic and book-utility metadata without reading product sources or starting fixtures.', handler: guarded(({ instanceId }) => listTopics(runtime.rootFor(instanceId))) },
 			{ name: 'set_scope', description: 'Replace/add selected topics or expose all; comparison takes exactly two topics.', inputSchema: scopeSchema,
 				handler: guarded(({ instanceId, input }) => {

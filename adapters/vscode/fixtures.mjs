@@ -10,7 +10,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { curateFixtures } from '../../model/components.mjs';
-import { contained, workspaceRoot } from '../../runtime/paths.mjs';
+import { contained, sessionTool } from '../../runtime/paths.mjs';
+import { checkoutNode } from './preparation.mjs';
 
 const runFile = promisify(execFile);
 
@@ -36,7 +37,7 @@ export function fixtureFilesFor(root, controls) {
 		const calls = [...text.matchAll(/define(?:Themed)?FixtureGroup\(\s*\{/g)].length;
 		// Avoid parsing whole render functions for the common path-first declaration or modules with no path.
 		if (declared.length !== calls && /\bpath['"]?\s*:/.test(text)) {
-			ts ??= createRequire(path.join(workspaceRoot, 'package.json'))('typescript');
+			ts ??= sessionTool('typescript');
 			const ast = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
 			declared = [];
 			const visit = node => {
@@ -112,7 +113,7 @@ export async function loadFixtureCatalog(root, explorerUrl, signal, afterSourceT
 	const command = process.versions.electron ? 'node' : process.execPath;
 	const cli = path.join(root, 'node_modules/@vscode/component-explorer-cli/dist/index.js');
 	const project = path.join(root, 'test/componentFixtures/component-explorer.json');
-	const env = Object.fromEntries(Object.entries(process.env).filter(([, value]) => value !== undefined));
+	const env = Object.fromEntries(Object.entries(checkoutNode(root).env).filter(([, value]) => value !== undefined));
 	// Background startup is idempotent; disabling the shared redirect port lets other checkouts coexist.
 	await runFile(command, [cli, 'serve', '--project', project, '--background', '--redirectionPort', '0'], {
 		cwd: root, env, timeout: 45000, signal, windowsHide: true,

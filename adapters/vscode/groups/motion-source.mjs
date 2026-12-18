@@ -5,12 +5,10 @@
 /* eslint-disable local/code-no-new-javascript-files -- Fixed no-build canvas modules execute directly in Node or the browser. */
 
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
-import path from 'node:path';
 import { headingId, parseDocument } from '../../../model/documents.mjs';
 import { motionTokenCategory } from '../../../view/motion-reference.mjs';
 import { bookRoot, contentPath, currentSpecification, resolveContent, sourcePath } from './authored.mjs';
-import { workspaceRoot } from '../../../runtime/paths.mjs';
+import { sessionTool } from '../../../runtime/paths.mjs';
 
 export const motionDefinitionFiles = [
 	'src/vs/platform/theme/common/motionRegistry.ts',
@@ -107,7 +105,7 @@ export function parseMotionDefinitions(ts, registryText, recipeText, source, res
 }
 
 export function readMotionData({ read }, file, names) {
-	const ts = createRequire(path.join(workspaceRoot, 'package.json'))('typescript');
+	const ts = sessionTool('typescript');
 	const parsed = motionModule(ts, read(file), file);
 	return Object.fromEntries(names.map(name => [name, parsed.literal(parsed.constants.get(name))]));
 }
@@ -252,12 +250,11 @@ export function readMotionDefinitions({ read, source }) {
 		if (definitionTexts[1] !== null) { throw new Error('Motion recipes exist without their token catalog'); }
 		return { status: 'absent', tokens: [], recipes: [], responses: [], durations: [], easings: [], scope: motionSourceFiles };
 	}
-	const require = createRequire(path.join(workspaceRoot, 'package.json'));
 	let ts;
-	try { ts = require('typescript'); }
+	try { ts = sessionTool('typescript'); }
 	catch (error) {
 		if (error.code !== 'MODULE_NOT_FOUND') { throw error; }
-		throw new Error("Reading typed motion definitions needs the session workspace's TypeScript dependency; restore its repository dependencies");
+		throw new Error(`Reading typed motion definitions needs TypeScript: ${error.message}`);
 	}
 	const registry = motionModule(ts, definitionTexts[0], motionDefinitionFiles[0]);
 	const declaration = registry.constants.get('motionTokenRegistry');

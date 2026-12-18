@@ -1,8 +1,8 @@
 {
 	"version": 1,
-	"viewerVersion": "0.6.2",
+	"viewerVersion": "0.6.3",
 	"bookVersion": 1,
 	"productRepository": "https://github.com/microsoft/vscode",
 	"productBranch": "main",
-	"productCommit": "b755f682b2043ac800357c416dd488cf6d2aace4"
+	"productCommit": "9842236b86387b28ea0aef9d13bddeecc2154f07"
 }

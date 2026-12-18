@@ -6,9 +6,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { globSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import path from 'node:path';
-import { workspaceRoot } from '../../runtime/paths.mjs';
+import { sessionTool, workspaceRoot } from '../../runtime/paths.mjs';
 import { ansiRegistryFile } from './ansi-colors.mjs';
 
 const parsedFiles = new Map();
@@ -19,10 +17,9 @@ export function colorDefinitions(text, file, root = workspaceRoot) {
 	if (cached?.text === text) {
 		return cached.definitions;
 	}
-	const require = createRequire(path.join(workspaceRoot, 'package.json'));
 	let ts;
-	try { ts = require('typescript'); }
-	catch (error) { throw new Error(`Color parsing needs the session workspace's TypeScript dependency. Restore its dependencies: ${error.message}`); }
+	try { ts = sessionTool('typescript'); }
+	catch (error) { throw new Error(`Color parsing needs TypeScript: ${error.message}`); }
 	const ast = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
 	if (ast.parseDiagnostics.length) {
 		throw new Error(`Color registration source has syntax problems: ${file}`);
